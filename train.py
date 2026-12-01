@@ -4,7 +4,7 @@ import torch.optim as optim
 import numpy as np
 import torch_npu
 from torch.utils.data import DataLoader
-from models.unet_v1 import UNet
+from models.unet import UNet
 from models.ddpm import DDPM
 # from models.simplenet import UNet
 # from models.ddpm_nocond import DDPM_nocond as DDPM

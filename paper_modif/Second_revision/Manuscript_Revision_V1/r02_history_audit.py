@@ -67,7 +67,9 @@ def bounded_walk(root,depth=4,limit=12000,skip=SKIP):
     state={"root":str(root),"exists":root.is_dir(),"visited_files":0,
            "limit_hit":False,"depth_pruned_dirs":0,"errors":[]}
     files=[]
-    if not state["exists"]:return files,state
+    if not state["exists"] or root.is_symlink():
+        state["symlink_root_skipped"]=root.is_symlink()
+        return files,state
     def onerror(e):
         state["errors"].append(type(e).__name__+": "+str(e))
     for current,dirs,names in os.walk(root,followlinks=False,onerror=onerror):
@@ -151,7 +153,19 @@ def inspect_text(path):
     raw=read_text(path)
     ext=path.suffix.lower()
     if ext in (".csv",".tsv"):
-        return {"csv":row_scores(csv.DictReader(io.StringIO(raw),delimiter="\t" if ext==".tsv" else ","))}
+        rows=list(csv.DictReader(io.StringIO(raw),delimiter="\t" if ext==".tsv" else ","))
+        result={"csv":row_scores(rows)}
+        if rows:
+            curves={}
+            for key in rows[0]:
+                if key is None:continue
+                norm=re.sub(r"[^a-z]","",key.lower())
+                if norm in ("trainloss","trainingloss","valLoss".lower(),"validationloss","epochtrainloss","epochtrainlosses","vallosses"):
+                    vals=[float_value(r.get(key)) for r in rows]
+                    if vals and all(v is not None for v in vals):
+                        curves[key]=summarize_numeric(vals,keep=True)
+            if curves:result["loss_curves"]=curves
+        return result
     if ext==".ipynb":
         nb=json.loads(raw)
         src=[];outs=[]
@@ -179,7 +193,26 @@ def inspect_text(path):
     if ext==".json":
         try:
             q=json.loads(raw)
-            if isinstance(q,dict):detail["top_keys"]=list(q)[:60]
+            if isinstance(q,dict):
+                detail["top_keys"]=list(q)[:60]
+                curves={}
+                scores={}
+                for key,value in q.items():
+                    if isinstance(value,list) and 0<len(value)<=2000000:
+                        k=key.lower()
+                        if k in ("epoch_train_losses","val_losses","train_loss","val_loss","train_losses","validation_losses"):
+                            vs=[float_value(v) for v in value]
+                            if all(v is not None for v in vs):
+                                curves[key]=summarize_numeric(vs,keep=k!="train_losses")
+                        elif "rmse" in k and method_name(k.replace("rmse","").replace("scores","")):
+                            vs=[float_value(v) for v in value]
+                            if all(v is not None and v>=0 for v in vs):
+                                m=method_name(k.replace("rmse","").replace("scores",""))
+                                avg=math.fsum(vs)/len(vs)
+                                scores[key]={"method":m,"n":len(vs),"mean_rmse":avg,
+                                             "matches_table2_rounded":abs(avg-HISTORICAL_RMSE[m])<=.0005000001}
+                if curves:detail["loss_curves"]=curves
+                if scores:detail["undated_json_rmse_arrays"]=scores
             elif isinstance(q,list) and q and isinstance(q[0],dict):
                 detail["json_rows"]=row_scores(q)
         except (ValueError,TypeError):pass
@@ -231,7 +264,7 @@ def metadata_literals(raw):
     for op,arg,pos in pickletools.genops(raw):
         name=op.name
         if key is not None:
-            if name in MEMO_OPS:continue
+            if name in MEMO_OPS or name=="FRAME":continue
             if mode=="expect":
                 if name in NUM_OPS and type(arg) in (float,int) and math.isfinite(arg):
                     result[key].append({"kind":"literal_scalar","value":arg})
@@ -257,7 +290,7 @@ def metadata_literals(raw):
     return dict(result)
 
 def inspect_checkpoint(path,expected=None):
-    if not path.is_file():return {"path":str(path),"exists":False}
+    if not path.is_file() or path.is_symlink():return {"path":str(path),"exists":False,"symlink_skipped":path.is_symlink()}
     d=file_info(path,hash_file=expected is not None)
     d["exists"]=True
     if expected is not None:d["expected_sha_match"]=d["sha256"]==expected

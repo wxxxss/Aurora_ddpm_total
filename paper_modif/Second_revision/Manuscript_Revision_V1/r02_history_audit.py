@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """R02 bounded historical evidence recovery; no model execution or data modification.
 
-Only output: results/r02_history_summary.json. Standard library only.
+Only output: results/r02_history_summary.json. Standard library + optional NumPy.
 Pickle checkpoint metadata is inspected as opcodes, NEVER deserialized.
 Candidate matches are leads, not certified provenance. No raw Polar threshold
 test until the source and quality flags are independently confirmed.
@@ -230,15 +230,58 @@ def npy_header(path):
         return {"version":list(version),"header":f.read(n).decode("utf-8" if version==(3,0) else "latin1").strip()[:3000],
                 "data_loaded":False}
 
+def small_named_arrays(path):
+    """Optional safe numeric metrics/loss arrays only, never raw data cubes.
+    Limit decompressed size and never allow pickle. No writes.
+    """
+    try:
+        import numpy as np
+    except ImportError:
+        return {"status":"numpy_unavailable"}
+    def classify(name):
+        k=Path(name).stem.lower()
+        if "rmse" in k:
+            m=method_name(k.replace("rmse","").replace("scores","").replace("score",""))
+            if m:return "rmse",m
+        if k in ("epoch_train_losses","val_losses","train_losses","train_loss","val_loss","validation_losses","training_losses"):
+            return "loss",k
+        return None
+    def describe_array(a,kind):
+        if a.ndim!=1 or a.dtype.kind not in "fiu" or not 0<a.size<=2000000:return {"status":"unsupported_numeric_shape_or_type"}
+        vs=a.astype(float)
+        if not np.isfinite(vs).all():return {"status":"nonfinite"}
+        typ,name=kind
+        if typ=="rmse":
+            if np.any(vs<0):return {"status":"negative_rmse"}
+            avg=float(vs.mean())
+            return {"method":name,"n":int(vs.size),"mean_rmse":avg,
+                    "matches_table2_rounded":abs(avg-HISTORICAL_RMSE[name])<=.0005000001,
+                    "warning":"Undated array; historical run association unverified."}
+        return summarize_numeric(vs.tolist(),keep=name!="train_losses")
+    if path.suffix.lower()==".npy":
+        kind=classify(path.name)
+        if not kind or path.stat().st_size>MAX_TEXT:return {}
+        return {path.name:describe_array(np.load(path,allow_pickle=False,mmap_mode="r"),kind)}
+    out={}
+    with zipfile.ZipFile(path) as z:
+        selected=[i for i in z.infolist() if i.filename.endswith(".npy") and classify(i.filename)]
+        if sum(i.file_size for i in selected)>MAX_TEXT:return {"status":"array_size_cap"}
+        for i in selected[:20]:
+            out[i.filename]=describe_array(np.load(io.BytesIO(z.read(i)),allow_pickle=False),classify(i.filename))
+    return out
+
 def inspect_candidate(path,hash_file=False):
     result=file_info(path,hash_file)
     try:
         ext=path.suffix.lower()
         if ext in TEXT_EXT:result.update(inspect_text(path))
-        elif ext==".npy":result["npy"]=npy_header(path)
+        elif ext==".npy":
+            result["npy"]=npy_header(path)
+            if re.search(r"rmse|loss",path.name,re.I):result["named_numeric_arrays"]=small_named_arrays(path)
         elif ext==".npz":
             with zipfile.ZipFile(path) as z:
                 result["npz_members"]=z.namelist()[:50]
+            if re.search(r"rmse|loss|metric|score|history",path.name,re.I):result["named_numeric_arrays"]=small_named_arrays(path)
         # Optional native CDF/FITS/IDL data are inventory leads only.
     except Exception as e:result["inspection_error"]=type(e).__name__+": "+str(e)
     return result

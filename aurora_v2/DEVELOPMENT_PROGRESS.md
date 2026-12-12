@@ -2,14 +2,14 @@
 
 2026-12-12：作者确认恢复新模型开发。V1 R01–R07 内容及文件整合完成，实际投稿条件仍由作者落实。V2 不修改 V1 模型、权重、归一化、实验或稿件。诊断证据见 [D0–D8 与 Stage 5a](../paper_modif/Second_revision/Model_Diagnostic/DIAGNOSTIC_PROGRESS.md)。
 
-## 当前阶段：Stage 6a 直接U-Net（5b.2先验补项并行）
+## 当前阶段：Stage 6a 身份保护修复及100轮训练预算（待服务器复跑）
 
 | 阶段 | 目标 | 状态 |
 |---|---|---|
 | 5a | 数据可行性 | 已完成 |
 | 5b.1 | SSUSI 原生支持网格、几何留出、原始 OMNI 配对；检查产品元数据 | 实际138/138试生产完成，通过 |
 | 5b.2 | 依据试生产结果固定原生 QC/单位，建立全量开发数据，认证或生成对应 OVATION 先验 | SSUSI全量构建通过；OVATION先验专项修复待运行 |
-| 6a | 首个真实域直接U-Net及同样本插值基线 | 代码已提交，待服务器自测及训练 |
+| 6a | 首个真实域直接U-Net及同样本插值基线 | 首次0轮阻塞；身份修复及100轮预算已提交，待复跑 |
 | 6b | 先验/残差U-Net配对子集严格比较 | 待先验修复及6a结果 |
 | 7 | 无旧硬上限的通量表示、峰值/差分损失控制对照 | 待6 |
 | 8 | 同数据/同预算 FiLM 有无条件对照 | 待7 |
@@ -122,3 +122,23 @@ python -B aurora_v2/scripts/stage6a_direct.py --smoke --device npu:0
 python -B aurora_v2/scripts/stage6a_direct.py --device npu:0
 ```
 prior修复失败仍可运行6a，但必须先通过6a自测和smoke。smoke默认独立stage6a_smoke目录，仅8+8样本1epoch，不能当科研结果。正式输出stage6a_direct/stage6a_summary.json，自动纳入同corpus prior_repair_summary（若存在），只返回这一个JSON；权重及逐扇区记录留服务器。若smoke失败返回smoke的summary，不启动全量；若自测失败无JSON则返回报错。输出不覆盖，暂未实现断点续训，需新--output-root。所有代码经GitHub读回，当前本地DNS无法下载精确源（curl raw.githubusercontent.com失败），未实际执行Python自测或NPU训练。后续以服务器真实结果决定，不宣称新模型已改善性能。
+
+
+## 6a 首次运行阻塞、身份保护修复及扩大训练预算（2026-12-12）
+
+收到 stage6a_summary.json SHA256 d232166c7f5990d5cf5dcf6d0c76e2e959e3b17c9b2e9fbbe01d8777036bcbad：blocked，history=[]，0 epoch；prior_repair_summary.json SHA256 a57bbbcb8eef98e2607b97dd4fef8bbf54d13692a1cbbe01306bc1b9df4cba05：blocked，probes=[]，0 probe。两者通过原summary/manifest SHA校验，但均在9500行且case唯一的组合检查失败。实际manifest未返回，不能确认冲突数或具体原因。源码中catalog以(start,end,orbit)区分采集，而case_name只以(start,orbit)命名，存在不同end共享case及NPZ路径、后写覆盖风险；此前未检查这一点是V2构建代码缺陷。不得单纯取消唯一性检查或随意选其中一个覆盖文件。
+
+新增 corpus_identity.py commit 82adef4ff4dcdf6a08854425666b575196ee7a81，blob 4c6f4f4db2f56e596aea52b931b575529a971726。保留原冻结manifest和NPZ，不重跑5b.2。严格检查9500行、split候选4497/5003、prepared4465/4943、paired3140/3382、原SHA、时间/路径隔离；同case所有冲突行整体隔离（包括未prepared行），记录原始source、起止、SHA、冲突组、排除后各split数量，不读取歧义NPZ。跨split/month冲突或隔离超过95行（1%候选，初始保守安全门槛）仍阻塞；其余数据由下游逐NPZ SHA检查。保留原始数据并不意味着9408份文件均有唯一身份，实际保留数以本次新报告为准。后续如确有需要，只从相关原NC重建少数冲突样本，用包含end的新ID，不再重跑全量。
+
+作者指出11个月与20epochs可能不足。20轮只是初始基线预算，不足以预先认定收敛。保持当前2006-02–12训练、2007验证、2008测试/2009后备冻结（均未读通量），避免一次改变训练域和模型预算。修订6a上限100epochs，至少40轮（若显式设更小上限则取较小值），ReduceLROnPlateau：验证物理RMSE相对改善阈值0.1%，patience8，factor0.5，minLR1e-6；early stop：至少40轮且连续20轮未达到0.1%相对改善；最佳checkpoint始终按精确最低验证RMSE，不以末轮替代。保存实际epoch、optimizer_updates、sample_presentations、lr和stop_reason。原batch16/AdamW/FP32/架构、动态geometry Mask、288验证观测及同样本插值对照不变。按隔离前4465计，20轮5580 updates/89300 presentations；100轮27900 updates/446500 presentations（动态重复遮挡，非独立观测）。这些是预算，不是训练结果。训练报告额外盘点本地F16目录中2003–04与2010–2026已有EDR-Aurora NC路径数，只看文件名，不读通量，不访问2008/2009目录内容；不保证数据存在或通过QC。多年度扩容待盘点和6a学习曲线决策，不将验证或测试年度挪入训练；后期如用2010+训练则2008/09为未见历史年份而非严格前向外推测试，另需更晚冻结测试期。建议后续固定验证集比较同训练预算、至少2–3个训练种子与学习曲线，再决定扩容和Stage6b。当前未认证最优epoch/数据规模。
+
+修复6a commit af822655156e33c4ed71441a9713e4d181eb01c5，blob 843c467492bef3ceaa6b5b624d99f15cabec537f；prior修复 commit 2961a50795f48cb405e4bf82e213e4fc8d697de1，blob 5e67fd00091ee9550f7668f9f21ad252a6602bbf；两者共用身份保护，prior仅对保留的配对样本执行6探针后构建，不修改V1源码或原数据。默认新目录5b_prior_repair_v2、stage6a_smoke_v2、stage6a_direct_v2，保留旧失败日志，不覆盖。不支持断点续训。所有代码读回核验，未在本地/服务器执行新版本，自测及smoke为必要门槛。
+
+```bash
+cd /home/docker/code/Aurora_DDPM_total
+git pull --ff-only origin main
+python -B aurora_v2/scripts/stage5b_repair_prior.py --self-test && python -B aurora_v2/scripts/stage5b_repair_prior.py
+python -B aurora_v2/scripts/stage6a_direct.py --self-test && python -B aurora_v2/scripts/stage6a_direct.py --smoke --device npu:0 && python -B aurora_v2/scripts/stage6a_direct.py --device npu:0
+```
+
+先验失败不影响6a。正常只返回 /home/docker/data/private/AuroraData/aurora_v2/stage6a_direct_v2/stage6a_summary.json（自动附新prior报告）；若smoke失败返回stage6a_smoke_v2/stage6a_summary.json及必要终端错误，不启动正式训练。若身份保护仍阻塞，报告会包含实际计数及冲突详情，针对明确问题处理，不放宽数据隔离。模型未训练，V1及保留年份冻结。

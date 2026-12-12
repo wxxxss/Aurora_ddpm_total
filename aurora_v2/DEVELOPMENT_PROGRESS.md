@@ -2,14 +2,15 @@
 
 2026-12-12：作者确认恢复新模型开发。V1 R01–R07 内容及文件整合完成，实际投稿条件仍由作者落实。V2 不修改 V1 模型、权重、归一化、实验或稿件。诊断证据见 [D0–D8 与 Stage 5a](../paper_modif/Second_revision/Model_Diagnostic/DIAGNOSTIC_PROGRESS.md)。
 
-## 当前阶段：5b.2 全量数据构建
+## 当前阶段：Stage 6a 直接U-Net（5b.2先验补项并行）
 
 | 阶段 | 目标 | 状态 |
 |---|---|---|
 | 5a | 数据可行性 | 已完成 |
 | 5b.1 | SSUSI 原生支持网格、几何留出、原始 OMNI 配对；检查产品元数据 | 实际138/138试生产完成，通过 |
-| 5b.2 | 依据试生产结果固定原生 QC/单位，建立全量开发数据，认证或生成对应 OVATION 先验 | 代码已提交，待服务器执行 |
-| 6 | 最小真实域直接通量 U-Net、残差 U-Net及简单基线 | 待数据门槛 |
+| 5b.2 | 依据试生产结果固定原生 QC/单位，建立全量开发数据，认证或生成对应 OVATION 先验 | SSUSI全量构建通过；OVATION先验专项修复待运行 |
+| 6a | 首个真实域直接U-Net及同样本插值基线 | 代码已提交，待服务器自测及训练 |
+| 6b | 先验/残差U-Net配对子集严格比较 | 待先验修复及6a结果 |
 | 7 | 无旧硬上限的通量表示、峰值/差分损失控制对照 | 待6 |
 | 8 | 同数据/同预算 FiLM 有无条件对照 | 待7 |
 | 9 | 显式观测条件扩散及概率预测检验 | 待确定性基线 |
@@ -74,3 +75,50 @@ python -B aurora_v2/scripts/stage5b_full.py --self-test
 python -B aurora_v2/scripts/stage5b_full.py
 ```
 输出默认 /home/docker/data/private/AuroraData/aurora_v2/5b_full_qc/。只返回 stage5b_full_summary.json；manifest.jsonl（每候选一行，包括拒绝项）、每月原始OMNI NPZ和逐观测NPZ留服务器。缺失prior/solar用NaN和manifest状态标识，不作为模型实际数值输入。输出不可覆盖，磁盘门槛3GiB，未实现断点续跑；若中断用新 --output-root。暂不训练、不拟合scaler、不自动下载、不改V1。收到报告后优先核对QC排除比例/异常、可用Mask、先验成功数及校准版本，直接构建Stage6数据加载/模型，避免无目的反复审计。若完整先验未就绪，可先推进不依赖先验的直接U-Net；不能以不同数据子集比较残差和直接模型。full_complete仅表示全量构建完成，不代表最终模型有效或全部数据已完成独立科学校准。
+
+
+## 5b.2 全量报告验收与 Stage 6a 实施（2026-12-12）
+
+服务器返回 stage5b_full_summary.json（106271 bytes，SHA256 fd53b43fbbac46df0ac206d6eb04d1e63e9908f2c471a4faa1f52a3ae50133f0），UTC 2026-12-12T06:18:14.947504+00:00，script SHA256 2fd0b64e249883e55eea10ecb5877d66f793515fb8dc4ba1354e9c07ae082d3d；manifest 9500行、SHA256 46f290887f2af957c46a1755fe8e8c3b023e0a665686c1dc348202df5426278e，NPZ总81240111 bytes。已读取完整报告并重聚合23月计数。status full_complete、errors=[]、reserved_years_opened=false。实际通过的只是预设数据筛选及NPZ构建，而不是已经认证所有极端通量或先验。
+
+| 指标 | Train | Validation |
+|---|---:|---:|
+| 候选 | 4497 | 5003 |
+| prepared | 4465 | 4943 |
+| all three masks | 4463 | 4942 |
+| 1/2/4h | 4465/4464/4463 | 4943/4942/4942 |
+| 无电子支持 | 10 | 8 |
+| 无合格Mask | 22 | 52 |
+| 完整OMNI配对 | 3140 | 3382 |
+| prior failed | 3140 | 3382 |
+| native basic | 167684140 | 185621667 |
+| native proton one removed | 13780208 | 13397404 |
+| native retained | 153903932 | 172224263 |
+| supported grid pixels | 16209783 | 18081433 |
+| zero pixels | 14083282 | 15926872 |
+| flux>=1 pixels | 778801 | 725544 |
+| >V1 cap pixels | 18313 | 13576 |
+| max flux | 258.365753 | 78.586365 |
+
+9500个global flag均0；无processing_error；共9408 acquisition及28219个固定有效扇区，扇区不是独立观测。训练/验证校准V02R06/V02R07，不更改年度划分。以上为报告重聚合，未直接重开服务器9408 NPZ。**SSUSI监督数据门槛通过；OVATION先验未通过**，不能把full_complete解释成6522先验成功。保留既有数据，不重跑NetCDF或CDF，不重写历史manifest。
+
+### 先验专项修复（5b.2补项，与6a独立）
+
+源码确认 auroramaps/ovation.py interp_wedge 的 this_mlt 是 mltgridN 行视图，对>12h原地减24；不同纬度行会出现不同表示，旧V2 regrid要求全行完全一致/单调，存在确定的兼容性缺陷。原始每条prior_error仅在服务器manifest，不在本次汇总，故实际6522失败是否全为该原因尚需日志验证。新 [scripts/stage5b_repair_prior.py](scripts/stage5b_repair_prior.py) commit 4c974cd274c34686da14b2678674d035b8b09862，blob 376d4a5f88ccd10e2f47adb3dc9351feeff1a8ac：按行验证坐标与已声明列顺序在模24下等价，接受精确0..24重复端点或标准0..23.75网格，旧端点合并协议不变。不修改V1 OVATION源码；仅进程内替换V2 regrid helper。固定现有系数SHA及实现SHA；读取原manifest失败直方图、检查原始NPZ SHA及重配对均值，用保存的原始月OMNI NPZ；每split首/中/末3个共6探针全部成功才生成全部6522 prior sidecar。独立目录5b_prior_repair，保存prior_manifest.jsonl及prior_repair_summary.json，绝不覆盖原NPZ。若探针失败记录traceback，不重复全量尝试。直接U-Net不依赖此补项，可以继续。
+
+### 6a 首个真实观测域直接模型
+
+新 [scripts/stage6a_direct.py](scripts/stage6a_direct.py)，初始commit 474e1ae0d502ccadba35e0aad0a27d579912cd25，最终commit a3dcb9b1c0dcfaac58924eb95c99744c777f1f17，blob d0f44cad167a4f9c7f56f208a0b3343de0607de9，读回一致。当前只训练direct，不假装已有残差模型或独立测试结果。无solar/prior输入。模型5通道：log1p(known flux/1物理单位)、K、MLAT归一化坐标、sin/cos MLT；32/64/128/256 U-Net，两层3x3卷积每块、GroupNorm8、SiLU、三次2倍平均池化及nearest上采样+skip，MLT卷积用末首列拼接周期padding，MLAT零padding。输出softplus得到非负log通量，物理反变换expm1，无旧8.94硬上限、无拟合scaler。每epoch每acquisition在有合格宽度中等概率选宽度、在合格center中等概率选center，seed由epoch/case哈希固定，目标几何不看亮度。模型只见K与已知值、坐标；原生未测用0作计算占位但无监督；Q-only per-acquisition mean log-MSE。先用简单损失，Stage7才控制比较物理/差分损失。AdamW lr3e-4 wd1e-4，batch16，20epochs，float32，grad clip1，seed20261212，非有限损失/梯度/预测失败退出；NPU确定性不保证逐位复现。
+
+数据加载先认证冻结summary/manifest、每个NPZ SHA、S/count/NaN/坐标、固定mask几何及动态候选可用性；内存缓存仅必要数据，严格隔离2008/2009。验证按2007每月24个满足三宽的观测等间隔序号选取，共288acquisition/864扇区，固定用于epoch selection与同样本零值及周期MLT linear interpolation+nearest fallback对照。最佳epoch按物理RMSE（acquisition等权）选取。输出全288的逐扇区数据、按宽度及总体RMSE/MAE/bias/peak error/peak ratio/strong RMSE/within-Q edge MAE/edge ratio及指标可用样本数。5000次acquisition级bootstrap对direct-minus-interpolation作描述性区间，验证集也用于模型选择，不是独立或storm-cluster推断。最佳权重另评价全4943验证观测14827固定扇区（model-only，不与小子集插值平均直接比较）。原V1不参与新模型训练；其历史RMSE不能与新年度直接比较。残差/先验模型待先验验收后用同训练预算、同配对子集比较；不提前启动Stage7–10。
+
+运行（项目根）：
+```bash
+git pull --ff-only origin main
+python -B aurora_v2/scripts/stage5b_repair_prior.py --self-test
+python -B aurora_v2/scripts/stage5b_repair_prior.py
+python -B aurora_v2/scripts/stage6a_direct.py --self-test
+python -B aurora_v2/scripts/stage6a_direct.py --smoke --device npu:0
+python -B aurora_v2/scripts/stage6a_direct.py --device npu:0
+```
+prior修复失败仍可运行6a，但必须先通过6a自测和smoke。smoke默认独立stage6a_smoke目录，仅8+8样本1epoch，不能当科研结果。正式输出stage6a_direct/stage6a_summary.json，自动纳入同corpus prior_repair_summary（若存在），只返回这一个JSON；权重及逐扇区记录留服务器。若smoke失败返回smoke的summary，不启动全量；若自测失败无JSON则返回报错。输出不覆盖，暂未实现断点续训，需新--output-root。所有代码经GitHub读回，当前本地DNS无法下载精确源（curl raw.githubusercontent.com失败），未实际执行Python自测或NPU训练。后续以服务器真实结果决定，不宣称新模型已改善性能。

@@ -141,10 +141,17 @@ def metrics(pred,truth,q):
     a=pred[q].astype(np.float64);b=truth[q].astype(np.float64);e=a-b
     p.require(np.isfinite(a).all() and (a>=0).all() and len(a)>0,"Invalid prediction")
     strong=b>=1
+    # Within-target adjacent pairs only; include the periodic MLT seam.
+    e_lat=q[1:]&q[:-1];e_mlt=q&np.roll(q,-1,axis=1)
+    dp=np.concatenate([(pred[1:]-pred[:-1])[e_lat],(np.roll(pred,-1,axis=1)-pred)[e_mlt]])
+    dt=np.concatenate([(truth[1:]-truth[:-1])[e_lat],(np.roll(truth,-1,axis=1)-truth)[e_mlt]])
+    edge_mae=float(np.mean(np.abs(dp-dt))) if len(dt) else None
+    edge_ratio=float(np.mean(np.abs(dp))/np.mean(np.abs(dt))) if len(dt) and np.mean(np.abs(dt))>0 else None
     return {"rmse":float(np.sqrt(np.mean(e**2))),"mae":float(np.abs(e).mean()),
             "bias":float(e.mean()),"peak_abs_error":float(abs(a.max()-b.max())),
             "peak_ratio":float(a.max()/b.max()) if b.max()>0 else None,
             "strong_rmse":float(np.sqrt(np.mean(e[strong]**2))) if strong.any() else None,
+            "edge_mae":edge_mae,"edge_ratio":edge_ratio,"edge_n":len(dt),
             "n":len(a),"strong_n":int(strong.sum())}
 
 def aggregate(rows):
@@ -156,9 +163,10 @@ def aggregate(rows):
         cases=defaultdict(list)
         for r in rr:cases[r["case"]].append(r)
         result={"acquisitions":len(cases),"sectors":len(rr)}
-        for k in ("rmse","mae","bias","peak_abs_error","peak_ratio","strong_rmse"):
+        for k in ("rmse","mae","bias","peak_abs_error","peak_ratio","strong_rmse","edge_mae","edge_ratio"):
             means=[np.mean([a[k] for a in aa if a[k] is not None]) for aa in cases.values() if any(a[k] is not None for a in aa)]
             result[k]=float(np.mean(means)) if means else None
+            result[k+"_eligible_acquisitions"]=len(means)
         out[str(width if width=="all" else WIDTHS[width])]=result
     return out
 
@@ -232,7 +240,8 @@ def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--self-test",action="store_true")
     ap.add_argument("--data-root",type=Path,default=p.OUT/"5b_full_qc")
-    ap.add_argument("--output-root",type=Path,default=p.OUT/"stage6a_direct")
+    ap.add_argument("--output-root",type=Path)
+    ap.add_argument("--prior-report",type=Path,default=p.OUT/"5b_prior_repair/prior_repair_summary.json")
     ap.add_argument("--device",default="npu:0")
     ap.add_argument("--epochs",type=int,default=20)
     ap.add_argument("--batch-size",type=int,default=16)
@@ -240,7 +249,7 @@ def main():
     args=ap.parse_args()
     if args.self_test:self_test();return
     p.require(args.epochs>=1 and args.batch_size>=1,"Bad training arguments")
-    out=args.output_root.resolve()
+    out=(args.output_root or p.OUT/("stage6a_smoke" if args.smoke else "stage6a_direct")).resolve()
     p.require(p.ROOT not in out.parents and out!=p.ROOT and not out.exists(),"Use new external output directory")
     out.mkdir(parents=True)
     dest=out/"stage6a_summary.json"
@@ -270,6 +279,11 @@ def main():
         report["data_counts"]={"train":len(tr),"validation":len(va),"selection_acquisitions":len(sel)}
         report["selection_case_ids"]=[a[0]["case"] for a in sel]
         report["prior_failure_histogram"]=dict(Counter(r.get("prior_error","unrecorded") for r in rows if r.get("prior_status")=="prior_failed"))
+        if args.prior_report.is_file():
+            prior=json.loads(args.prior_report.read_text())
+            p.require(prior["corpus_summary_sha256"]==DATA_SHA and prior["manifest_sha256"]==MANIFEST_SHA,"Prior repair report refers to another corpus")
+            report["prior_repair"]=prior
+        else:report["prior_repair"]={"status":"report_not_present"} 
         # Train-only descriptive log transform statistics; not used to tune.
         n=sum(int(a[2].sum()) for a in tr);sm=sum(float(np.log1p(a[1][a[2]]).astype(np.float64).sum()) for a in tr)
         report["train_log_mean"]=sm/n
@@ -308,6 +322,16 @@ def main():
         pred=evaluate(model,vl,device)
         comparison=baselines(sel);comparison["direct_unet"]=pred
         report["paired_selection_results"]={k:aggregate(v) for k,v in comparison.items()}
+        ref={(r["case"],r["width"]):r["rmse"] for r in comparison["periodic_interpolation"]}
+        pairs=defaultdict(list)
+        for r in pred:pairs[r["case"]].append(r["rmse"]-ref[(r["case"],r["width"])])
+        delta=np.array([np.mean(v) for v in pairs.values()])
+        rng=np.random.default_rng(SEED)
+        ci=np.quantile(delta[rng.integers(0,len(delta),size=(5000,len(delta)))].mean(axis=1),[.025,.975])
+        report["paired_direct_minus_interpolation"]={"mean_rmse_difference":float(delta.mean()),
+             "acquisition_wins":int((delta<0).sum()),"acquisitions":len(delta),
+             "descriptive_acquisition_bootstrap_95pct":ci.tolist(),
+             "note":"Validation also used for epoch selection; not independent or storm-cluster inference."}
         with (out/"selection_per_sector.jsonl").open("w") as f:
             for method,records in comparison.items():
                 for r in records:f.write(json.dumps(dict(method=method,**r),allow_nan=False)+"\n")

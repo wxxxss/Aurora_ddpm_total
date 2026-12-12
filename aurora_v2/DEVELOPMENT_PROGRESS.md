@@ -2,14 +2,15 @@
 
 2026-12-12：作者确认恢复新模型开发。V1 R01–R07 内容及文件整合完成，实际投稿条件仍由作者落实。V2 不修改 V1 模型、权重、归一化、实验或稿件。诊断证据见 [D0–D8 与 Stage 5a](../paper_modif/Second_revision/Model_Diagnostic/DIAGNOSTIC_PROGRESS.md)。
 
-## 当前阶段：Stage 6a 身份保护修复及100轮训练预算（待服务器复跑）
+## 当前阶段：Stage 6a.2 多年度扩容（6a.1 基础模型通过，先验修复完成）
 
 | 阶段 | 目标 | 状态 |
 |---|---|---|
 | 5a | 数据可行性 | 已完成 |
 | 5b.1 | SSUSI 原生支持网格、几何留出、原始 OMNI 配对；检查产品元数据 | 实际138/138试生产完成，通过 |
-| 5b.2 | 依据试生产结果固定原生 QC/单位，建立全量开发数据，认证或生成对应 OVATION 先验 | SSUSI全量构建通过；OVATION先验专项修复待运行 |
-| 6a | 首个真实域直接U-Net及同样本插值基线 | 首次0轮阻塞；身份修复及100轮预算已提交，待复跑 |
+| 5b.2 | 依据试生产结果固定原生 QC/单位，建立全量开发数据，认证或生成对应 OVATION 先验 | SSUSI构建通过；84行身份隔离，6456先验全部修复通过 |
+| 6a.1 | 首个真实域直接U-Net及同样本插值基线 | 88轮完成，最佳68轮，开发验证通过 |
+| 6a.2 | 多年度真实观测扩容 | 代码已提交，待服务器构建 |
 | 6b | 先验/残差U-Net配对子集严格比较 | 待先验修复及6a结果 |
 | 7 | 无旧硬上限的通量表示、峰值/差分损失控制对照 | 待6 |
 | 8 | 同数据/同预算 FiLM 有无条件对照 | 待7 |
@@ -142,3 +143,30 @@ python -B aurora_v2/scripts/stage6a_direct.py --self-test && python -B aurora_v2
 ```
 
 先验失败不影响6a。正常只返回 /home/docker/data/private/AuroraData/aurora_v2/stage6a_direct_v2/stage6a_summary.json（自动附新prior报告）；若smoke失败返回stage6a_smoke_v2/stage6a_summary.json及必要终端错误，不启动正式训练。若身份保护仍阻塞，报告会包含实际计数及冲突详情，针对明确问题处理，不放宽数据隔离。模型未训练，V1及保留年份冻结。
+
+
+## Stage 6a.1 基础模型验收，6a.2 多年度扩容启动（2026-12-12）
+
+已读取完整成功报告 stage6a_summary(1).json，SHA256 9c2e2f196d5899764c6544b8e8e116c61139f03ffc2f9996cd48c0ced3c477b7。原报告在服务器 stage6a_direct_v3/stage6a_summary.json；direct_complete，errors=[]，reserved_years_opened=false。此处只公开技术汇总，不上传逐记录详细报告、服务器路径清单或权重。身份冲突确认42组、84行（同start/orbit，不同end），train36/validation48均为prepared，配对损失28/38；整体隔离0.8842%候选。保留4429 train、4895 validation、3112/3344完整配对；其余NPZ经加载SHA/geometry检查。训练1,948,865参数、seed20261212、88 epochs、24376 optimizer updates、389752 presentations，best epoch68，checkpoint SHA256 d6ff78ff5c632e172e40e249436d727cde95e16aed518f48792f4117041d599e。学习率调度与早停按预定执行。前20轮最佳.501315、最终.490612，继续堆epoch边际收益有限。
+
+同一288 acquisition /864扇区验证：
+| 方法 | 1h RMSE | 2h RMSE | 4h RMSE | 总体RMSE | MAE | peak abs error | peak ratio | strong RMSE | edge MAE | edge ratio |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| zero | .630427 | .683635 | .690566 | .668209 | .247990 | 4.805137 | 0 | 2.470736 | .207109 | 0 |
+| periodic interpolation | .549201 | .638702 | .696668 | .628191 | .273855 | 2.596380 | .691749 | 1.960348 | .257444 | .738896 |
+| direct U-Net | .433596 | .498215 | .540024 | .490612 | .199328 | 3.034032 | .441627 | 1.762692 | .207461 | .343317 |
+
+总体对插值RMSE降低21.9008%，各宽21.05/22.00/22.48%，268/288 acquisition wins，mean delta -.1375789、描述性acquisition bootstrap95% [-.1550092,-.1202485]。模型全4895 validation /14683扇区RMSE .503026，MAE .203190，bias -.046746，peak ratio .440090，edge ratio .356535；仅模型自身评分。验证也用于模型选择，不是独立测试、非storm-cluster推断。V2真实域direct基线通过工程和开发验证，不证明V2已全面胜过V1、OVATION或残差插值；峰值误差大于插值，差分幅度仍明显偏低，edge MAE改善不等于结构完整恢复。保留最优checkpoint，暂不重新训练同规模、暂不加扩散。后续物理/差分损失对照应保留同样本基线及控制预算，不能把ratio接近1单独当成准确度。
+
+5b.2先验修复完成：原保留6456个失败均为 ValueError: Unexpected OVATION coordinates；6/6 probes pass，3112 train、3344 validation全部生成，errors=[]。prior_manifest SHA256 53c5cbe019e9b789c7dc5ea59dfa59b292fea75cc42b23894f2a15bd4df4e557。原始坐标首尾通量差最大4.149326，采用既定端点合并并周期重网格协议；成功生成并不认证先验精度。原先验和SSUSI数据未覆盖。
+
+### 6a.2 扩容
+额外年份NC路径（非合格样本）2010 5026、2011 5032、2012 4935、2013 5017、2014 5070、2015 4993、2016 3205。决策：2006-02–12旧训练4429保留，2010–14新增train候选25080路径，合计理论上限29509；2007原验证及288固定选择集不变，2015作为较晚额外验证，2016冻结为晚于全部训练期的时间外推test（目前仅文件名数量，不读取通量）。2008/2009继续冻结为未见历史年份，不称严格未来外推；2005及2006-01不用于训练调参。不在本次数据构建读取2008/09/16数据。年度分布/校准及极端值须核查，不预认定覆盖所有活动条件。
+
+新增 [scripts/stage6a_expand_data.py](scripts/stage6a_expand_data.py) commit b4a9713b2c77c9ed51dc81e0ff3dfdf23769409a，blob e8e30986f0b928781c1e2f9df7c199aa1ba9bb3c。复用原QC及80×96网格，按相同规则排除跨月、不确定版本及同start/orbit多end组，事前隔离避免覆盖；新目录生成2010–15每月逐观测NPZ、原始OMNI配对与manifest，记录产品版本/校准及逐月失败原因。未审核的新产品版本不自动放行，OMNI缺失不阻塞direct，先验明确pending_generation或no_raw_omni；本次不生成新prior、不训练、不拟合scaler。固定原6a report SHA及目录路径数，输出保护；自测先执行。所有代码GitHub读回一致，未在服务器执行。运行：
+```bash
+cd /home/docker/code/Aurora_DDPM_total
+git pull --ff-only origin main
+python -B aurora_v2/scripts/stage6a_expand_data.py --self-test && python -B aurora_v2/scripts/stage6a_expand_data.py
+```
+仅返回 /home/docker/data/private/AuroraData/aurora_v2/6a_expanded_corpus/stage6a_expand_summary.json；若中断用新--output-root，原数据不覆盖。后续根据实际合格规模，在固定2007验证和2015较晚验证上比较原checkpoint与扩容direct，既记录equal-update对照又检验扩容收敛，必要时多seed；实际训练预算不能简单按100epoch乘以6.7。再进行同一配对子集先验/残差模型及峰值差分损失实验。

@@ -17,6 +17,7 @@ from pathlib import Path
 import numpy as np
 import stage5b_prepare as p
 import stage5b_full as old
+import corpus_identity as identity
 
 DATA_SHA="fd53b43fbbac46df0ac206d6eb04d1e63e9908f2c471a4faa1f52a3ae50133f0"
 MANIFEST_SHA="46f290887f2af957c46a1755fe8e8c3b023e0a665686c1dc348202df5426278e"
@@ -44,6 +45,7 @@ def regrid_rows(lat,mlt,flux):
     return np.maximum(g,0).astype(np.float32),seam,int((g<0).sum())
 
 def self_test():
+    identity.self_test()
     la,lt=np.meshgrid(p.LAT,np.linspace(0,24,96),indexing="ij")
     f=np.cos(lt*np.pi/12)+2
     reference=old.regrid(la,lt,f)[0]
@@ -62,7 +64,7 @@ def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--self-test",action="store_true")
     ap.add_argument("--data-root",type=Path,default=p.OUT/"5b_full_qc")
-    ap.add_argument("--output-root",type=Path,default=p.OUT/"5b_prior_repair")
+    ap.add_argument("--output-root",type=Path,default=p.OUT/"5b_prior_repair_v2")
     args=ap.parse_args()
     if args.self_test:self_test();return
     root=args.data_root.resolve();out=args.output_root.resolve()
@@ -74,12 +76,12 @@ def main():
         "errors":[],"probes":[]}
     dest=out/"prior_repair_summary.json"
     try:
-        p.require(p.sha(root/"stage5b_full_summary.json")==DATA_SHA and p.sha(root/"manifest.jsonl")==MANIFEST_SHA,"Frozen corpus fingerprint differs")
-        original=json.loads((root/"stage5b_full_summary.json").read_text())
-        rows=[json.loads(line) for line in (root/"manifest.jsonl").read_text().splitlines() if line.strip()]
-        p.require(len(rows)==9500 and len({r["case"] for r in rows})==9500,"Manifest count")
+        rows=identity.load_checked_rows(root,report)
+        report["manifest_guard_sha256"]=p.sha(Path(identity.__file__))
         pairs=[r for r in rows if r.get("npz") and r.get("solar_status")=="raw_complete"]
-        p.require(Counter(r["role"] for r in pairs)==Counter(EXPECTED),"Paired count")
+        expected=dict(Counter(r["role"] for r in pairs))
+        p.require(expected==report["manifest_identity"]["retained_paired"],"Retained paired count")
+        p.write_json(dest,report)
         for r in pairs:
             role=r["role"];rel=Path(r["npz"])
             p.require((role=="train" and "2006-02"<=r["month"]<="2006-12") or
@@ -153,7 +155,7 @@ def main():
                 p.write_json(dest,report)
                 print(key,dict(counts),flush=True)
         report["prior_manifest_sha256"]=p.sha(out/"prior_manifest.jsonl")
-        report["status"]="prior_complete" if all(report["counts"][k].get("generated",0)==n for k,n in EXPECTED.items()) else "prior_partial"
+        report["status"]="prior_complete" if all(report["counts"][k].get("generated",0)==n for k,n in expected.items()) else "prior_partial"
     except Exception as e:
         report["status"]="blocked";report["errors"].append(type(e).__name__+": "+str(e));report["traceback"]=traceback.format_exc()
     finally:p.write_json(dest,report)

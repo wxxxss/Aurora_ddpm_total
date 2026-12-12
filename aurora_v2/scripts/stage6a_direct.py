@@ -23,6 +23,7 @@ from torch import nn
 from torch.nn import functional as F
 from torch.utils.data import Dataset, DataLoader
 import stage5b_prepare as p
+import corpus_identity as identity
 
 DATA_SHA="fd53b43fbbac46df0ac206d6eb04d1e63e9908f2c471a4faa1f52a3ae50133f0"
 MANIFEST_SHA="46f290887f2af957c46a1755fe8e8c3b023e0a665686c1dc348202df5426278e"
@@ -36,27 +37,14 @@ REGIONS=np.array([((p.MLT[None,:]-CENTERS[:,None]+12)%24-12>=-w/2)&
 COORDS=np.stack(np.broadcast_arrays((p.LAT[:,None]-70)/20,
     np.sin(2*np.pi*p.MLT[None,:]/24),np.cos(2*np.pi*p.MLT[None,:]/24))).astype(np.float32)
 
-def load_manifest(root):
-    report=root/"stage5b_full_summary.json";mf=root/"manifest.jsonl"
-    p.require(p.sha(report)==DATA_SHA and p.sha(mf)==MANIFEST_SHA,"Frozen corpus fingerprint differs")
-    d=json.loads(report.read_text())
-    p.require(d["status"]=="full_complete" and d["reserved_years_opened"] is False and not d["errors"],"Corpus gate")
-    rows=[json.loads(s) for s in mf.read_text().splitlines() if s.strip()]
-    p.require(len(rows)==9500 and len({r["case"] for r in rows})==9500,"Manifest count or duplicates")
+def load_manifest(root,report):
+    rows=identity.load_checked_rows(root,report)
     splits={k:[] for k in EXPECTED}
     for r in rows:
-        role=r["role"]
-        p.require(role in splits and ((role=="train" and "2006-02"<=r["month"]<="2006-12") or
-                  (role=="validation" and "2007-01"<=r["month"]<="2007-12")),"Forbidden data split")
-        if "npz" in r:
-            rel=Path(r["npz"])
-            p.require(not rel.is_absolute() and rel.parts[:2]==(role,r["month"]) and
-                      rel.name==r["case"]+".npz" and len(rel.parts)==3,"Unexpected NPZ path")
-            p.require((root/rel).resolve().is_relative_to(root.resolve()),"NPZ path escapes corpus")
-            splits[role].append(r)
+        if r.get("npz"):splits[r["role"]].append(r)
     for role in splits:
         splits[role].sort(key=lambda r:(r["start"],r["case"]))
-        p.require(len(splits[role])==EXPECTED[role],"Prepared count differs")
+        p.require(len(splits[role])==report["manifest_identity"]["retained_prepared"][role],"Retained prepared count differs")
     return rows,splits
 
 def options(s):
@@ -220,6 +208,7 @@ def baselines(items):
     return rows
 
 def self_test():
+    identity.self_test()
     torch.set_num_threads(2);torch.manual_seed(SEED)
     s=np.ones((80,96),bool);g=np.arange(7680,dtype=np.float32).reshape(80,96)/100
     q=p.holdouts(s,"test")[0][2]
@@ -241,15 +230,18 @@ def main():
     ap.add_argument("--self-test",action="store_true")
     ap.add_argument("--data-root",type=Path,default=p.OUT/"5b_full_qc")
     ap.add_argument("--output-root",type=Path)
-    ap.add_argument("--prior-report",type=Path,default=p.OUT/"5b_prior_repair/prior_repair_summary.json")
+    ap.add_argument("--prior-report",type=Path,default=p.OUT/"5b_prior_repair_v2/prior_repair_summary.json")
     ap.add_argument("--device",default="npu:0")
-    ap.add_argument("--epochs",type=int,default=20)
+    ap.add_argument("--epochs",type=int,default=100)
+    ap.add_argument("--min-epochs",type=int,default=40)
+    ap.add_argument("--patience",type=int,default=20)
+    ap.add_argument("--lr-patience",type=int,default=8)
     ap.add_argument("--batch-size",type=int,default=16)
     ap.add_argument("--smoke",action="store_true",help="Small separate run; never use smoke results as model evidence")
     args=ap.parse_args()
     if args.self_test:self_test();return
-    p.require(args.epochs>=1 and args.batch_size>=1,"Bad training arguments")
-    out=(args.output_root or p.OUT/("stage6a_smoke" if args.smoke else "stage6a_direct")).resolve()
+    p.require(args.epochs>=1 and args.batch_size>=1 and args.min_epochs>=1 and args.patience>=1 and args.lr_patience>=1,"Bad training arguments")
+    out=(args.output_root or p.OUT/("stage6a_smoke_v2" if args.smoke else "stage6a_direct_v2")).resolve()
     p.require(p.ROOT not in out.parents and out!=p.ROOT and not out.exists(),"Use new external output directory")
     out.mkdir(parents=True)
     dest=out/"stage6a_summary.json"
@@ -269,7 +261,9 @@ def main():
         elif args.device.startswith("cuda"):
             torch.cuda.set_device(args.device);torch.cuda.manual_seed_all(SEED)
         device=torch.device(args.device)
-        rows,splits=load_manifest(args.data_root)
+        rows,splits=load_manifest(args.data_root,report)
+        report["manifest_guard_sha256"]=p.sha(Path(identity.__file__))
+        p.write_json(dest,report)
         # Full SHA and geometry verification once; RAM cache avoids repeated
         # decompress/IO each epoch; do not load solar/prior arrays.
         if args.smoke:splits={k:v[:8] for k,v in splits.items()}
@@ -277,6 +271,10 @@ def main():
         va=[check_sample(args.data_root,r) for r in splits["validation"]]
         sel=va if args.smoke else val_subset(va)
         report["data_counts"]={"train":len(tr),"validation":len(va),"selection_acquisitions":len(sel)}
+        # Additional-year availability only, no flux or reserved-year directory contents opened.
+        try:
+            report["additional_year_directory_inventory"]={d.name:sum(1 for file in d.rglob("*.nc") if "edr-aurora" in file.name.lower()) for d in sorted(p.EDR.iterdir()) if d.is_dir() and d.name.isdigit() and (2003<=int(d.name)<=2004 or 2010<=int(d.name)<=2026)}
+        except OSError as exc:report["additional_year_inventory_warning"]=str(exc)
         report["selection_case_ids"]=[a[0]["case"] for a in sel]
         report["prior_failure_histogram"]=dict(Counter(r.get("prior_error","unrecorded") for r in rows if r.get("prior_status")=="prior_failed"))
         if args.prior_report.is_file():
@@ -294,7 +292,15 @@ def main():
         model=UNet().to(device);report["parameters"]=sum(a.numel() for a in model.parameters())
         opt=torch.optim.AdamW(model.parameters(),lr=3e-4,weight_decay=1e-4)
         report["optimizer"]="AdamW lr=0.0003 wd=0.0001, clip_grad_norm=1, float32"
-        best=float("inf");epochs=1 if args.smoke else args.epochs
+        scheduler=torch.optim.lr_scheduler.ReduceLROnPlateau(opt,mode="min",factor=.5,
+            patience=args.lr_patience,threshold=.001,threshold_mode="rel",min_lr=1e-6)
+        report["training_policy"]={"max_epochs":args.epochs,"min_epochs":min(args.min_epochs,args.epochs),
+            "early_stop_patience":args.patience,"relative_improvement_threshold":.001,
+            "lr_plateau_patience":args.lr_patience,"lr_factor":.5,"min_lr":1e-6,
+            "checkpoint_selection":"lowest exact validation physical RMSE"}
+        best=float("inf");progress_best=float("inf");stale=0;updates=0;presentations=0
+        epochs=1 if args.smoke else args.epochs
+        report["stop_reason"]="max_epochs"
         for epoch in range(epochs):
             train.epoch=epoch;model.train();total=0.;count=0
             for x,y,q,_,_ in tl:
@@ -305,17 +311,23 @@ def main():
                 l.backward()
                 norm=torch.nn.utils.clip_grad_norm_(model.parameters(),1.)
                 p.require(bool(torch.isfinite(norm).item()),"Nonfinite gradient")
-                opt.step();total+=float(l.item())*len(x);count+=len(x)
+                opt.step();total+=float(l.item())*len(x);count+=len(x);updates+=1;presentations+=len(x)
             scores=aggregate(evaluate(model,vl,device));score=scores["all"]["rmse"]
             p.require(score is not None and math.isfinite(score),"Invalid validation RMSE")
-            rec={"epoch":epoch+1,"train_log_mse":total/count,"validation":scores}
+            lr_used=float(opt.param_groups[0]["lr"]);scheduler.step(score)
+            if score<progress_best*(1-.001):progress_best=score;stale=0
+            else:stale+=1
+            rec={"epoch":epoch+1,"train_log_mse":total/count,"validation":scores,"lr":lr_used,"next_lr":float(opt.param_groups[0]["lr"]),"epochs_since_meaningful_improvement":stale}
+            report["completed_epochs"]=epoch+1;report["optimizer_updates"]=updates;report["sample_presentations"]=presentations
             report["history"].append(rec)
             ckpt={"model":{k:v.detach().cpu() for k,v in model.state_dict().items()},"epoch":epoch+1,"validation_rmse":score}
             torch.save(ckpt,out/"last.pth")
             if score<best:
                 best=score;report["best_epoch"]=epoch+1;torch.save(ckpt,out/"best.pth")
             p.write_json(dest,report)
-            print(f"epoch {epoch+1}/{epochs} train log MSE={total/count:.6f} val physical RMSE={score:.6f}",flush=True)
+            print(f"epoch {epoch+1}/{epochs} train log MSE={total/count:.6f} val physical RMSE={score:.6f} lr={lr_used:.2e}",flush=True)
+            if not args.smoke and epoch+1>=min(args.min_epochs,args.epochs) and stale>=args.patience:
+                report["stop_reason"]="validation_plateau";break
         # Only load our own tensor checkpoint.
         ckpt=torch.load(out/"best.pth",map_location="cpu",weights_only=True)
         model.load_state_dict(ckpt["model"],strict=True)

@@ -273,13 +273,21 @@ def main():
                     tmp=folder/(case+".tmp.npz")
                     np.savez_compressed(tmp,flux=g,observed=s,native_count=c,
                         holdout=q,holdout_centers_h=centers,solar=v,mlat=LAT,mlt=MLT)
+                    with np.load(tmp,allow_pickle=False) as check:
+                        require(np.array_equal(check["observed"],s) and
+                                np.array_equal(check["native_count"],c) and
+                                np.array_equal(check["holdout"],q) and
+                                np.array_equal(check["flux"],g,equal_nan=True) and
+                                np.array_equal(check["solar"],v,equal_nan=True),"NPZ roundtrip mismatch")
+                    source_hash=sha(r["path"])
                     os.replace(tmp,file)
-                    signature=hashlib.sha256(json.dumps({"variables":meta["variables"],
+                    version_attrs={k:v for k,v in meta["global"].items() if any(s in k.lower() for s in ("version","revision","software","description","product"))}
+                    signature=hashlib.sha256(json.dumps({"product":version_attrs,"variables":meta["variables"],
                         "possible_qc_variables":meta["possible_qc_variables"]},sort_keys=True).encode()).hexdigest()
                     if signature not in row["metadata_examples"]:
                         row["metadata_examples"][signature]=meta
                     entry={"case":case,"start":r["start"].isoformat(),"end":r["end"].isoformat(),
-                           "source":str(r["path"]),"source_sha256":sha(r["path"]),
+                           "source":str(r["path"]),"source_sha256":source_hash,
                            "npz":str(file.relative_to(out)),"npz_sha256":sha(file),
                            "metadata_signature":signature,"stats":a,"solar_status":status,"solar_ticks":n,
                            "mask_target_counts":[int(t.sum()) for t in q],"mask_candidate_counts":options}

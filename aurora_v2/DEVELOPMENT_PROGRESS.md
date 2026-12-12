@@ -2,7 +2,7 @@
 
 2026-12-12：作者确认恢复新模型开发。V1 R01–R07 内容及文件整合完成，实际投稿条件仍由作者落实。V2 不修改 V1 模型、权重、归一化、实验或稿件。诊断证据见 [D0–D8 与 Stage 5a](../paper_modif/Second_revision/Model_Diagnostic/DIAGNOSTIC_PROGRESS.md)。
 
-## 当前阶段：Stage 6a.2 多年度扩容（6a.1 基础模型通过，先验修复完成）
+## 当前阶段：Stage 6a.3 扩容模型匹配预算及全量训练
 
 | 阶段 | 目标 | 状态 |
 |---|---|---|
@@ -10,12 +10,13 @@
 | 5b.1 | SSUSI 原生支持网格、几何留出、原始 OMNI 配对；检查产品元数据 | 实际138/138试生产完成，通过 |
 | 5b.2 | 依据试生产结果固定原生 QC/单位，建立全量开发数据，认证或生成对应 OVATION 先验 | SSUSI构建通过；84行身份隔离，6456先验全部修复通过 |
 | 6a.1 | 首个真实域直接U-Net及同样本插值基线 | 88轮完成，最佳68轮，开发验证通过 |
-| 6a.2 | 多年度真实观测扩容 | 代码已提交，待服务器构建 |
-| 6b | 先验/残差U-Net配对子集严格比较 | 待先验修复及6a结果 |
+| 6a.2 | 多年度真实观测扩容 | 29640新增观测，验收通过 |
+| 6a.3 | 扩容训练及等预算对照 | 代码已提交，待自测/Smoke/NPU训练 |
+| 6b | 先验/残差U-Net配对子集严格比较 | 待6a.3，旧6456先验已就绪，新年度先验未生成 |
 | 7 | 无旧硬上限的通量表示、峰值/差分损失控制对照 | 待6 |
 | 8 | 同数据/同预算 FiLM 有无条件对照 | 待7 |
 | 9 | 显式观测条件扩散及概率预测检验 | 待确定性基线 |
-| 10 | 冻结模型后2008独立评价，2009后备 | 未开启 |
+| 10 | 冻结模型后2016时间外推、2008历史未见年、2009后备 | 未开启 |
 
 预定时间划分：2006-02–12 train（4497候选）；2007 validation（5003）；2008 reserved test（5039）；2009 reserve（4910）。2005及2006-01排除训练和调参；2008/2009不读取通量或统计。候选数不是最终合格样本。Stage5a 抽查69次通过基础网格检查，23开发月预期NPY缺失，不能当作原始CDF不存在。
 
@@ -170,3 +171,41 @@ git pull --ff-only origin main
 python -B aurora_v2/scripts/stage6a_expand_data.py --self-test && python -B aurora_v2/scripts/stage6a_expand_data.py
 ```
 仅返回 /home/docker/data/private/AuroraData/aurora_v2/6a_expanded_corpus/stage6a_expand_summary.json；若中断用新--output-root，原数据不覆盖。后续根据实际合格规模，在固定2007验证和2015较晚验证上比较原checkpoint与扩容direct，既记录equal-update对照又检验扩容收敛，必要时多seed；实际训练预算不能简单按100epoch乘以6.7。再进行同一配对子集先验/残差模型及峰值差分损失实验。
+
+
+## 6a.2扩容实际验收及6a.3匹配更新预算与全量训练（2026-12-12）
+
+服务器 stage6a_expand_summary.json（207232 bytes，SHA256 808f19f2458ab77e110cd17f3333e96d7bc594344981c4e34f7534a5ad8dc88e）；status expanded_prepared，errors=[]，reserved_years_opened=false，72个月CDF全部parsed。已读取完整报告，逐年逐月重聚合。manifest 30008行 SHA256 670c37fd4426d8bdfb93ee6e6df60193e9e2f6b07b780b77e273911f6a843fa0，NPZ总255694090 bytes。30073路径，6条同键重复排除、59条跨月排除、128条case身份冲突事前隔离；29880 processed，其中29640 prepared、167无合格mask、72无电子支持、1 NetCDF HDF读取异常（2012-05）。未发现未审核产品版本错误，不重新构建数据。2014年校准表混合V01R00(2778 processed)/V01R01(2268)/V02R14(13)，其余2010/11/12/13/15分别R10/11/12/13/15；年度及校准变化可能混杂，不能把扩容效果单独归因于太阳活动或训练样本数量。高值保留但不宣称已独立物理认证。新增先验未生成。
+
+| Year | Role | Prepared | OMNI paired | All three masks |
+|---|---|---:|---:|---:|
+| 2006-02–12 | train | 4429 | 3112 | 见原冻结数据 |
+| 2010 | train | 4926 | 2718 | 4924 |
+| 2011 | train | 4956 | 2523 | 4949 |
+| 2012 | train | 4860 | 2616 | 4841 |
+| 2013 | train | 4933 | 2483 | 4924 |
+| 2014 | train | 5041 | 2359 | 5029 |
+| 2007 | validation | 4895 | 3344 | 见原冻结数据 |
+| 2015 | validation | 4924 | 2398 | 4922 |
+
+合并训练29145（6.58倍，完整OMNI15811=54.25%），验证9819（2007固定288子集继续使用、2015每月24固定288）。当前只训练直接观测模型，不因OMNI缺失删除其余有效观测；太阳风/先验公平对照后续另行。2008/09/16继续冻结。既有2006/07语料和新语料分别保留；不重写manifest、原权重或V1。
+
+### 新训练脚本
+[scripts/stage6a_train_expanded.py](scripts/stage6a_train_expanded.py)，初始commit ec1cb2239e58e537162b1eccfe7dbfb09f115601，最终57208d0ddf9cc4888a35f9caec544686cb5d97ef，blob 6bd651052e4d477820479ede63ea848f42c9ed60，全文读回一致。固定两个corpus及基线报告/权重SHA、原6a源码SHA；认证每个NPZ及几何、身份，保留训练S和flux但不缓存不必要的fixed Q，验证固定Q保留，输出加载进度。复用原UNet(1948865参数)、log1p/softplus、Q-only log-MSE、相同5通道、AdamW wd1e-4、FP32、grad clip1、batch16、seed20261212；不改网络/loss、不引入OVATION/solar、不warm-start原小模型。先重评旧best在2007固定子集（与.4906116733差<=5e-5）及2015固定子集，若基线不复现不训练。
+
+阶段A：88个virtual rounds，每轮从29145中无放回均匀抽取4429、按round seed重新遮挡，跨轮可重复；每round 277更新（尾batch13），总24376更新/389752呈现与原88轮完全一致；2007固定288×3子集为唯一LR/权重选择指标，原ReduceLROnPlateau patience8/factor.5/threshold.001/minLR1e-6；强制完成88轮预算，不提前结束。保存预算内最佳2007权重matched_best及精确预算终点matched_endpoint，记录实际覆盖的unique acquisitions/by year。原模型和扩容模型均从相同seed随机初始化；数据组成/多样性、抽样顺序、实际适应性LR路径可以不同，单种子结果不称纯样本数量因果效应。相同更新量预算内选优与预算终点分别报告，旧best并非原88轮终点。
+
+阶段B：从matched_endpoint继续，**主动重置AdamW及学习率调度**，初始7.5e-5，full epoch覆盖全部29145观测、1822更新；2007+2015两固定子集RMSE等年权平均为选优/调度指标，patience4降LR、min20 full epochs、连续10轮未达0.1%改善早停、max40 full epochs。将阶段B起点作为选优候选，若未改善可保留该起点；保存best.pth并报告phase/index/updates，不把延长训练的效果说成纯数据效应。计划总更新60816–97256、总呈现972652–1555552（含阶段A；约33.37–53.37个全量等价pass），不是100个全量epoch。若触顶仍改善需另外判断，不预认定收敛。
+
+固定两年各288次/864扇区比较zero、periodic interpolation、旧best、matched_best、matched_endpoint、expanded_selected；逐宽总体RMSE/MAE/bias/峰值误差比/strong RMSE/edge误差比、配对acquisition bootstrap及wins；两个全量验证集均对旧best和新selected重评（不与子集异目标比较），所有评价仍属于开发，不是独立测试。逐扇区JSONL及权重留服务器。每轮边界原子training_state.pth保存当前模型、优化器/调度器、最佳候选、历史及配置，支持显式--resume同目录同配置，Linux flock防并发；恢复最多重算中断的未保存轮，非bitwise保证，需服务器验证NPU恢复行为。自测包含原CPU测试、预算、抽样、CPU optimizer序列化恢复；smoke用8训练+两组各8验证，1 matched+1 full，独立目录。不自动开启保留年份。服务器真实训练尚未启动；本地raw.githubusercontent.com DNS失败，未运行精确脚本自测，需服务器先自测及smoke。
+
+运行：
+```bash
+cd /home/docker/code/Aurora_DDPM_total
+git pull --ff-only origin main
+python -B aurora_v2/scripts/stage6a_train_expanded.py --self-test
+python -B aurora_v2/scripts/stage6a_train_expanded.py --smoke --device npu:0
+mkdir -p logs
+nohup python -u -B aurora_v2/scripts/stage6a_train_expanded.py --device npu:0 > logs/stage6a_expanded_train.log 2>&1 &
+```
+自测/Smoke通过才启动正式训练；只返回 /home/docker/data/private/AuroraData/aurora_v2/stage6a_expanded_train/stage6a_expanded_train_summary.json；失败则回相应summary/终端错误。中断且training_state.pth存在，确认旧进程停止后，同样命令添加--resume，日志另用或追加；无state则新--output-root，不删除原记录。下一阶段根据匹配预算与全量训练结果决定Stage6b先验配对子集和Stage7物理/空间损失，不先开测试年。

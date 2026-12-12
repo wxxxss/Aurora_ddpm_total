@@ -19,7 +19,7 @@
 
 ## 5b.1 实施
 
-脚本 [scripts/stage5b_prepare.py](scripts/stage5b_prepare.py)，提交 edbb075e25d58e10672cf5c9cff9fcdf2a4769aa，读回一致。默认23个月每月最多6次、按时间选取、间隔至少24h（最多138次），不按通量挑选；不是重新做5a盘点，而是保存真正的训练候选数组。只读取2006/2007开发月份通量。复用已经验证的SSUSI中心格网及 acquisition 去重/时间解析；对 masked/fill、有限性、UT_N>0、非负和坐标做基础筛查，原生负值在聚合前排除，真实零值保留。对有效原生像素平均，未观测为NaN，保存 count 和 S。产品单位、版本和质量旗标属性记录供下一步解释；未擅自猜测未知旗标的含义。未经此检查不得声称最终科学QC通过。高通量不因旧归一化上限被剪裁。
+脚本 [scripts/stage5b_prepare.py](scripts/stage5b_prepare.py)，初始提交 edbb075e25d58e10672cf5c9cff9fcdf2a4769aa，最终代码提交 8cf6cdc577c9352154b5c575255c9fd8b2860cd0，blob a39c24e156dd59b0bfefb7eccf39c45bbf16be37，读回一致。逐样本NPZ落盘前验证flux/observed/native_count/holdout/solar往返一致，元数据签名包含产品版本相关属性。默认23个月每月最多6次、按时间选取、间隔至少24h（最多138次），不按通量挑选；不是重新做5a盘点，而是保存真正的训练候选数组。只读取2006/2007开发月份通量。复用已经验证的SSUSI中心格网及 acquisition 去重/时间解析；对 masked/fill、有限性、UT_N>0、非负和坐标做基础筛查，原生负值在聚合前排除，真实零值保留。对有效原生像素平均，未观测为NaN，保存 count 和 S。产品单位、版本和质量旗标属性记录供下一步解释；未擅自猜测未知旗标的含义。未经此检查不得声称最终科学QC通过。高通量不因旧归一化上限被剪裁。
 
 固定几何留出：60–80 MLAT、1/2/4 h MLT，周期边界、覆盖至少50%、目标至少20格且保留至少20格；SHA256 case/width 固定随机种子，按覆盖选取，不用目标亮度。每次训练后续动态掩码，试生产固定掩码用于确定数据接口与评价复现。S和Q只作构造/监督，模型仅输入 K=S&~Q 和 where(K,flux,0)；原生未测不作为0标签。没有合格宽度的观测仍保留并记录，不冒充成功样本。
 
@@ -38,4 +38,4 @@ python -B aurora_v2/scripts/stage5b_prepare.py
 
 默认输出 /home/docker/data/private/AuroraData/aurora_v2/5b_pilot/，分 train/validation 和月份保存逐观测NPZ、omni_raw.npz、单个stage5b_summary.json。只返回该JSON，不上传NPZ或完整源数据。输出目录必须新建，拒绝覆盖历史目录；中断后选新 --output-root；默认未实现断点续跑。若Stage5a报告迁移可用 --stage5a 指定原文件（SHA必须一致）；--cdf-root/--edr-root支持明确路径。不要现在运行 --full；先核查pilot质量和配对成功率。全量选项是后续扩展接口，不等于训练授权。
 
-验收：合成自测成功；候选计数与5a核对；两split成功落盘；验证S/Q/K及原生未观测NaN；检查产品单位/旗标、失败原因、23月CDF源和配对覆盖、OVATION先验候选。pilot_complete只代表试生产流程完成，不能证明产品QC和数据域适应已完成。代码读回核验，当前尚未在真实服务器或NPU执行，无新结果。V2所有结论以服务器报告为准。
+验收：合成自测成功；候选计数与5a核对；两split成功落盘；验证S/Q/K及原生未观测NaN；检查产品单位/旗标、失败原因、23月CDF源和配对覆盖、OVATION先验候选。pilot_complete只代表试生产流程完成，不能证明产品QC和数据域适应已完成。代码读回核验；本地尝试下载精确提交源文件时DNS解析raw.githubusercontent.com失败，未执行Python自测。当前尚未在真实服务器或NPU执行，无新结果；必须先运行服务器自测。V2所有结论以服务器报告为准。

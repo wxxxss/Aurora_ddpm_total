@@ -157,6 +157,11 @@ def main():
     statefile=out/"training_state.pth";dest=out/"stage6a_expanded_train_summary.json"
     if args.resume:p.require(statefile.is_file(),"No boundary checkpoint for resume")
     else:out.mkdir(parents=True,exist_ok=False)
+    # Server is Linux; prevent concurrent writers even during an explicit resume.
+    import fcntl
+    lock_handle=(out/"run.lock").open("a")
+    try:fcntl.flock(lock_handle.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
+    except BlockingIOError:raise RuntimeError("Another process is already using this run directory")
     config={"script_sha256":p.sha(Path(__file__)),"base_module_sha256":p.sha(Path(b.__file__)),
         "identity_sha256":p.sha(Path(identity.__file__)),"prepare_sha256":p.sha(Path(p.__file__)),
         "expansion_sha256":EXP_SHA,"expansion_manifest_sha256":EXP_MANIFEST,"baseline_sha256":BASE_SHA,
@@ -189,8 +194,16 @@ def main():
             # Mix the old and new train cohorts and include both validation years.
             train_refs=train_refs[:4]+train_refs[OLD_N:OLD_N+4]
             val_refs={y:v[:8] for y,v in val_refs.items()}
-        tr=[compact(root,r,True) for root,r in train_refs]
-        va={y:[compact(root,r,False) for root,r in v] for y,v in val_refs.items()}
+        if not args.resume:p.write_json(dest,report)
+        def load_items(refs,training,label):
+            print(f"Authenticating {label}: {len(refs)} NPZ files",flush=True)
+            items=[]
+            for i,(root,r) in enumerate(refs,1):
+                items.append(compact(root,r,training))
+                if i%2000==0 or i==len(refs):print(f"Verified {label}: {i}/{len(refs)}",flush=True)
+            return items
+        tr=load_items(train_refs,True,"train")
+        va={y:load_items(v,False,"validation "+y) for y,v in val_refs.items()}
         sel={y:(items if args.smoke else b.val_subset(items)) for y,items in va.items()}
         if not args.smoke:p.require([a[0]["case"] for a in sel["2007"]]==base["selection_case_ids"],"2007 fixed cohort changed")
         report["data_counts"]={"train":len(tr),"validation":{y:len(v) for y,v in va.items()},
@@ -303,6 +316,13 @@ def main():
                 save()
                 print(f"full epoch {full_done}/{target_full} updates={updates} RMSE07={val['2007']['all']['rmse']:.6f} RMSE15={val['2015']['all']['rmse']:.6f} loss={loss:.6f} lr={lr:.2e}",flush=True)
                 if report["extended_stop_reason"]=="validation_plateau":break
+        k=min(OLD_N,len(tr))
+        p.require(updates==matched_done*math.ceil(k/BS)+full_done*math.ceil(len(tr)/BS)
+                  and presentations==matched_done*k+full_done*len(tr),"Final update/presentation accounting mismatch")
+        seen=set()
+        for i in range(matched_done):seen.update(sample_indices(len(tr),k,1,i))
+        report["matched_unique_acquisitions"]=len(seen)
+        report["matched_unique_by_year"]=dict(Counter(tr[i][0]["month"][:4] for i in seen))
         report["completed_matched_rounds"]=matched_done;report["completed_full_epochs"]=full_done
         report["optimizer_updates"]=updates;report["sample_presentations"]=presentations
         report["equivalent_full_passes"]=presentations/len(tr)

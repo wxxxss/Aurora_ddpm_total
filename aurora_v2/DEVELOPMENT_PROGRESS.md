@@ -2,7 +2,7 @@
 
 2026-12-12：作者确认恢复新模型开发。V1 R01–R07 内容及文件整合完成，实际投稿条件仍由作者落实。V2 不修改 V1 模型、权重、归一化、实验或稿件。诊断证据见 [D0–D8 与 Stage 5a](../paper_modif/Second_revision/Model_Diagnostic/DIAGNOSTIC_PROGRESS.md)。
 
-## 当前阶段：Stage 6a.3 扩容模型匹配预算及全量训练
+## 当前阶段：Stage 6b.1 先验补齐及配对基线
 
 | 阶段 | 目标 | 状态 |
 |---|---|---|
@@ -11,8 +11,9 @@
 | 5b.2 | 依据试生产结果固定原生 QC/单位，建立全量开发数据，认证或生成对应 OVATION 先验 | SSUSI构建通过；84行身份隔离，6456先验全部修复通过 |
 | 6a.1 | 首个真实域直接U-Net及同样本插值基线 | 88轮完成，最佳68轮，开发验证通过 |
 | 6a.2 | 多年度真实观测扩容 | 29640新增观测，验收通过 |
-| 6a.3 | 扩容训练及等预算对照 | 代码已提交，待自测/Smoke/NPU训练 |
-| 6b | 先验/残差U-Net配对子集严格比较 | 待6a.3，旧6456先验已就绪，新年度先验未生成 |
+| 6a.3 | 扩容训练及等预算对照 | 88+20轮完成，2015改善，结构瓶颈仍在 |
+| 6b.1 | 新年度先验及同配对基线 | 代码已提交，待服务器生成15097先验 |
+| 6b.2 | 先验/残差U-Net配对子集严格比较 | 待6b.1验收 |
 | 7 | 无旧硬上限的通量表示、峰值/差分损失控制对照 | 待6 |
 | 8 | 同数据/同预算 FiLM 有无条件对照 | 待7 |
 | 9 | 显式观测条件扩散及概率预测检验 | 待确定性基线 |
@@ -209,3 +210,35 @@ mkdir -p logs
 nohup python -u -B aurora_v2/scripts/stage6a_train_expanded.py --device npu:0 > logs/stage6a_expanded_train.log 2>&1 &
 ```
 自测/Smoke通过才启动正式训练；只返回 /home/docker/data/private/AuroraData/aurora_v2/stage6a_expanded_train/stage6a_expanded_train_summary.json；失败则回相应summary/终端错误。中断且training_state.pth存在，确认旧进程停止后，同样命令添加--resume，日志另用或追加；无state则新--output-root，不删除原记录。下一阶段根据匹配预算与全量训练结果决定Stage6b先验配对子集和Stage7物理/空间损失，不先开测试年。
+
+
+## 6a.3扩容训练验收及6b.1先验补齐与配对基线（2026-12-13）
+
+服务器 stage6a_expanded_train_summary.json，630419 bytes，SHA256 e1b81ac20a1a87836f07139a86d41b2f01372790193ec61dc2c31d6ab2b73bb4，status expanded_training_complete、errors=[]、reserved_years_opened=false、prior_or_solar_input=false。实际读完整JSON，核对88 matched+20 full历史；原checkpoint 2007复现差0。29145训练均在matched阶段覆盖，24376 updates/389752 presentations；matched best round76/update21052。extended实际20轮、validation_plateau，合计60816 updates/972652 presentations（33.37286个全量等价pass），selected第10 full轮/update42596，双年等权RMSE .5483123330，best SHA256 021a504c30c14561ab7066104774ea6405f0d9085436bb2b1f60d3a76e241c52。保留三权重及状态，不再堆epoch。
+
+固定每年288观测/864扇区：
+| 方法 | 2007 RMSE | 2015 RMSE |
+|---|---:|---:|
+| zero | .668209 | .943166 |
+| periodic interpolation | .628191 | .774897 |
+| original 6a | .490612 | .645863 |
+| matched best | .490779 | .611757 |
+| matched endpoint | .492637 | .611933 |
+| expanded selected | .489648 | .606977 |
+
+2007 matched best相对original delta +.000166858、描述性acquisition bootstrap [-.00219345,.00240640]；expanded selected delta -.000964153 [-.00341059,.00136830] 143/288 wins。2015 matched best delta -.03410619 [-.04323783,-.02530332] 218/288；selected -.03888568 [-.04823075,-.02992831] 219/288。2015相对原模型等预算改善5.28%、selected改善6.02%，2007 selected约0.20%；相对插值selected两年22.05%/21.67%。全量validation原→新：2007 4895次 .503026→.502412；2015 4924次 .679724→.638755。数据扩容改善较晚年度，2007基本持平；单seed、适应LR/年组成变化、校准混杂和开发验证选择限制，非独立或严格数据数量因果结论。
+
+结构瓶颈仍在：2007 selected peak ratio .446373（原.441627、interp.691749）、edge ratio .368639（原.343317、interp.738896）；2015 selected peak ratio .502203（原.526793、interp.681839）、edge ratio .345543（原.382648、interp.676609）。2015 selected peak absolute error3.237867仍高于interp2.815383，edge MAE .267498低于interp .327204，但不等价于结构恢复；4h ratio见报告。不能声称已解决高值与过平滑。冻结当前direct模型作为全量观测基线，不再无控制扩容或延长。
+
+### 6b.1
+新增 [scripts/stage6b_prepare_prior.py](scripts/stage6b_prepare_prior.py) commit 9746bb66e7ba9a9436a5d99a4bc314514e912ecf、blob db4cbad0da5ce8b3ae7aef0d72b2c64a4415ad65。严格核对6a.3报告及best、两个语料manifest及旧prior manifest SHA，逐文件核对6456旧prior身份/坐标及NPZ SHA；只新生成2010–15配对15097张（train12699/val2398），不重跑原始CDF/NC。新年每月OMNI NPZ SHA与报告一致、逐观测太阳风向量重配对、相同OVATION系数与实现SHA及已成功的rowwise periodic regrid、midpoint/mean instantaneous Ec；每年3探针共18成功才继续，失败保留报告且不默默改变配对子集。全部成功后配对train15811、val5742（2007 3344 /2015 2398）。新先验独立目录stage6b_prior；不重写旧prior/语料/模型。只从配对验证数据按时间几何每月24选择，每年288/864扇区；此新子集不必等于6a.3的全数据子集，禁止跨子集直接比较。零值、周期空间插值、直接OVATION、signed OVATION residual interpolation（已知K上F-P插值，Q上加P后截非负，不使用隐藏真值）、冻结expanded_direct_unet同目标比较，复用指标/配对描述性bootstrap。无训练，NPU仅用于冻结模型推理。旧全量direct因训练数据更多，仅为参考；6b.2才在相同15811配对训练数据、预算、初始化和mask上训练direct control与先验/残差模型。后续Stage7损失控制、8 FiLM、9扩散、10冻结测试不提前运行。
+
+运行：
+```bash
+cd /home/docker/code/Aurora_DDPM_total
+git pull --ff-only origin main
+python -B aurora_v2/scripts/stage6b_prepare_prior.py --self-test
+mkdir -p logs
+nohup python -u -B aurora_v2/scripts/stage6b_prepare_prior.py --device npu:0 > logs/stage6b_prior.log 2>&1 < /dev/null &
+```
+仅返回 stage6b_prior/stage6b_prior_summary.json；失败回报告，输出目录必须新建，目前无断点恢复，若后期评价失败优先复用成功生成的先验而不是全量重跑。代码GitHub读回一致，未实际执行新脚本自测/服务器任务；不声称新prior已经生成或残差模型已训练。V1、2008/09/16冻结不变。

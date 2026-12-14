@@ -2,7 +2,7 @@
 
 2026-12-12：作者确认恢复新模型开发。V1 R01–R07 内容及文件整合完成，实际投稿条件仍由作者落实。V2 不修改 V1 模型、权重、归一化、实验或稿件。诊断证据见 [D0–D8 与 Stage 5a](../paper_modif/Second_revision/Model_Diagnostic/DIAGNOSTIC_PROGRESS.md)。
 
-## 当前阶段：Stage 9.3 冻结扩散采样优化与概率校准
+## 当前阶段：Stage 10 第一版V2冻结独立年度测试
 
 | 阶段 | 目标 | 状态 |
 |---|---|---|
@@ -17,8 +17,8 @@
 | 7 | 物理通量与空间差分损失四组消融 | 四组完成，C1结构候选，收益有限 |
 | 8 | 同配对FiLM条件及常数控制 | 两组完成，微弱收益，暂不强制输入 |
 | 9.1–9.2 | 显式查询掩码真实域残差扩散训练与采样 | 30轮完成，CRPS和高值改善，点RMSE及覆盖不足 |
-| 9.3 | 概率校准、采样敏感性、独立点产品 | 代码已提交，待自测/Smoke/冻结评价 |
-| 10 | 冻结模型后2016时间外推、2008历史未见年、2009后备 | 未开启 |
+| 9.3 | 概率校准、采样敏感性、独立点产品 | 完成，冻结10步64成员与校准参数 |
+| 10 | 冻结模型后2016时间外推、2008历史未见年、2009后备 | 代码已提交，待自测/开发Smoke/正式测试 |
 
 当前冻结时间划分：2006-02–12、2010–14 train（29145合格观测）；2007/2015 validation（4895/4924合格观测）；2016未来时间外推测试候选、2008历史未见年度测试候选、2009后备。2005及2006-01排除训练和调参；2008/2009/2016不读取通量或统计。原始候选数不是最终合格样本。Stage5a 抽查69次通过基础网格检查，23开发月预期NPY缺失，不能当作原始CDF不存在。
 
@@ -459,3 +459,37 @@ mkdir -p logs
 nohup python -u -B aurora_v2/scripts/stage9_calibrate.py --device npu:0 > logs/stage9_calibrate.log 2>&1 < /dev/null &
 ```
 只返回 stage9_calibrate/stage9_calibrate_summary.json；smoke失败返回stage9_calibrate_smoke同名报告，不启动正式评价。V1、先前权重和语料保持不变。
+
+
+## Stage 9.3验收、第一版V2推理冻结及Stage 10（2026-12-14）
+
+服务器 stage9_calibrate_summary.json 2980174 bytes，SHA256 59ad1adfff0fadb7d2d375ff172ecf4b666f22431444f06cdf01a2d93cbac822，sampling_calibration_complete、errors=[]、reserved_years_opened=false、training_performed=false。与Stage9原选优及全固定验证20步8/16成员的RMSE/CRPS复现差均为0。每年48 tune、240 remaining，均开发数据。64成员下10/20/50/100步双年CRPS .1492295686/.1481057182/.1479587081/.1480441184，按预设最少步数且距最优1%选10步；64成员相对原16成员的每扇区前向量640 vs320，非总体加速。增加成员改善经验CRPS和均值精度，不代表无限集合分布改善；10步64成员的remaining fair CRPS .138946/.186343略高于原20步16成员 .137287/.184477。
+
+| remaining每年240次/720扇区 | 2007 RMSE | 2015 RMSE | 2007 CRPS | 2015 CRPS |
+|---|---:|---:|---:|---:|
+| 插值 | .639688 | .780124 | — | — |
+| C1 | .494655 | .606806 | .201419 | .268583 |
+| 原扩散20步16成员 | .501871 | .619464 | .144798 | .195178 |
+| 新扩散10步64成员 | .490744 | .605022 | .140570 | .188656 |
+| 校准扩散 | .492630 | .604348 | .141435 | .188997 |
+| iid校准 | .510122 | .619035 | .170027 | .219261 |
+
+新扩散-C1 RMSE差-.003910789 CI[-.006109756,-.001776096]、-.001784041 CI[-.004483739,.000909050]，109/240、110/240 wins；校准扩散-C1 RMSE差-.002024825、-.002457471，两年描述性CI均负；不改原点产品预设。新扩散强通量RMSE1.711667/1.694424 vs C1 1.762287/1.735670，peak AE2.917439/3.058548 vs3.061012/3.180613，edge MAE .215257/.278106 vs .210237/.272197，仍不能证明结构位置更准。校准扩散相对校准iid CRPS差-.028592446 CI[-.030452583,-.026822783]、-.030263216 CI[-.032121464,-.028367008]，各240/240 wins；相对C1 CRPS降低29.78%/29.63%。注意仅与本次简单随机基线比较，不能证明优于所有条件概率方法。
+
+固定配置 steps=10, draws=64, diffusion_calibration=[0,1,-.05], iid_calibration=[0,1,.05], point_lambda=1.0（纯RMSE最优lambda=.75，但按原结构约束规则选择1；不使用remaining重新挑选）。点产品未校准集合物理均值，概率产品按固定对数中心/离散/偏移变换；两者不是同一个分布均值。扩散校准将log中心换成C1 log再减.05，保留成员log偏差并做非负投影。remaining raw→calibrated coverage80 .729488→.877204/.701377→.848793；width80 .418984→.399964/.604847→.583898；zero Brier .388003→.102744/.377268→.119592；预测严格zero概率 .302493→.749282/.265445→.669069，观测zero .790198/.721439。下尾miss .201023→.049250/.216765→.065226；下分位恰为0比例 .646471→.847534/.574786→.781874。支持零点质量是覆盖敏感性的重要因素，不证明epoch15的具体原因。覆盖80从不足转为过覆盖，coverage50校准后.814240/.764469，高通量coverage80 .376913/.463226，95%总体覆盖 .921703/.905920，仍不充分校准；近零Brier反而恶化，高通量Brier变化很小。校准CRPS小幅恶化.615%/.181%，保留raw与calibrated均供独立评价，不能以80%覆盖率单项宣称成功。以上结论仍开发验证、单seed，决定停止对2007/2015反复调参。
+
+### Stage 10冻结独立年度验证
+
+新增 [scripts/stage10_frozen_test.py](scripts/stage10_frozen_test.py) commit af440dcbe3e55acfb9d205d59d50daf6c31d59d6、blob 80adb51e4b0a9a3a2928b982eff5515392072415，GitHub全文读回一致。冻结上述参数、C1及扩散权重SHA、Stage7/9/9.3报告、原helper SHA及5个QC/目录/网格源文件Git blob SHA。没有任何训练、scaler/校准重拟合或按test结果选模型的路径。--self-test复用前序数学/网络/QC测试及固定选样/源文件检查；--smoke仅原开发每年4次、4步4成员（原对照2步2成员）；仅显式--run-test打开2016（未来时间外推）然后2008（历史未见年度），2009继续不读。运行前记录frozen配置与指纹；开启年在报告中记录，失败也不标为未访问。
+
+使用原目录catalog、exact identity重复排除、同月 acquisition、case-name冲突全隔离、原电子通量global/proton/UT/坐标/QC产品版本及原80x96 grid；逐月核验全部候选，但只按原三种1/2/4h遮挡均可用的几何资格和时间ordinal取24/月、288/年、864扇区/年。与开发验证相同选样逻辑，不按强度或预测效果筛选；仅新测试实际合格数待执行，不预设；QC/schema处理异常阻塞而非静默放宽。统计排除、产品/校准版本、候选与支持情况、选中源SHA及几何，未使用OMNI或OVATION。每年分别报告raw Stage9 20/16、frozen10/64、fixed calibrated、iid及calibrated iid、C1、zero、periodic interpolation；同Q评分，保留边际/结构概率指标、逐成员指标、逐宽、覆盖和Brier、随机化秩、逐扇区JSONL。主要比较点RMSE vs C1/插值及校准概率CRPS vs 校准iid/C1，按acquisition及月份分块bootstrap描述性区间（12个块，不等同风暴独立或统计显著性保证）。每月第一选中观测4h保存私有示例NPZ，真实支持和K/Q、点图、概率均值、80%区间、前4成员，K硬保留，K|Q外NaN，不挑好看的例子。禁止上传原始数据/权重/私有图到公开仓库。此阶段仍是observed-support留出重建，非自然未测区域/全球图验证。若测试未获预期效果如实报告，不使用这两个已打开年度重新调参；后续修改需新协议并保留2009。原V1及历史实验不修改。源码未执行完整自测及NPU smoke；不宣称独立结果已取得。没有自动断点续跑，异常后保留原报告，先核对是否已打开测试年。
+
+运行：
+```bash
+cd /home/docker/code/Aurora_DDPM_total
+git pull --ff-only origin main
+python -B aurora_v2/scripts/stage10_frozen_test.py --self-test && python -B aurora_v2/scripts/stage10_frozen_test.py --smoke --device npu:0
+mkdir -p logs
+nohup python -u -B aurora_v2/scripts/stage10_frozen_test.py --run-test --device npu:0 > logs/stage10_frozen_test.log 2>&1 < /dev/null &
+```
+仅在自测和开发Smoke通过后执行--run-test。返回 stage10_frozen_test/stage10_summary.json；smoke失败回stage10_smoke同名报告，不开启测试年。正常status=frozen_test_complete，reserved_years_opened=[2016,2008]，reserve_2009_opened=false。

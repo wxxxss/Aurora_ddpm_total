@@ -2,7 +2,7 @@
 
 2026-12-12：作者确认恢复新模型开发。V1 R01–R07 内容及文件整合完成，实际投稿条件仍由作者落实。V2 不修改 V1 模型、权重、归一化、实验或稿件。诊断证据见 [D0–D8 与 Stage 5a](../paper_modif/Second_revision/Model_Diagnostic/DIAGNOSTIC_PROGRESS.md)。
 
-## 当前阶段：Stage 9.1–9.2 真实域查询掩码残差扩散
+## 当前阶段：Stage 9.3 冻结扩散采样优化与概率校准
 
 | 阶段 | 目标 | 状态 |
 |---|---|---|
@@ -16,8 +16,8 @@
 | 6b.2 | 先验/残差U-Net配对子集严格比较 | 三组均完成，当前先验无稳定收益 |
 | 7 | 物理通量与空间差分损失四组消融 | 四组完成，C1结构候选，收益有限 |
 | 8 | 同配对FiLM条件及常数控制 | 两组完成，微弱收益，暂不强制输入 |
-| 9.1–9.2 | 显式查询掩码真实域残差扩散训练与采样 | 代码已提交，待自测/Smoke/训练 |
-| 9.3 | 概率校准与采样敏感性 | 待首轮扩散结果 |
+| 9.1–9.2 | 显式查询掩码真实域残差扩散训练与采样 | 30轮完成，CRPS和高值改善，点RMSE及覆盖不足 |
+| 9.3 | 概率校准、采样敏感性、独立点产品 | 代码已提交，待自测/Smoke/冻结评价 |
 | 10 | 冻结模型后2016时间外推、2008历史未见年、2009后备 | 未开启 |
 
 当前冻结时间划分：2006-02–12、2010–14 train（29145合格观测）；2007/2015 validation（4895/4924合格观测）；2016未来时间外推测试候选、2008历史未见年度测试候选、2009后备。2005及2006-01排除训练和调参；2008/2009/2016不读取通量或统计。原始候选数不是最终合格样本。Stage5a 抽查69次通过基础网格检查，23开发月预期NPY缺失，不能当作原始CDF不存在。
@@ -402,3 +402,60 @@ mkdir -p logs
 nohup python -u -B aurora_v2/scripts/stage9_diffusion.py --device npu:0 --epochs 30 > logs/stage9_diffusion_train.log 2>&1 < /dev/null &
 ```
 自测和smoke通过才启动正式训练。只返回 stage9_diffusion_train/stage9_diffusion_summary.json；smoke失败返回stage9_diffusion_smoke同名报告，不继续。中断确认旧进程退出同配置加--resume；不覆盖现有实验。V1及保留测试年冻结不变。未宣称扩散优于确定性，待服务器真实结果。
+
+
+## Stage 9.1–9.2 验收及Stage 9.3 冻结权重采样/校准（2026-12-14）
+
+服务器最终 stage9_diffusion_summary.json（672937 bytes，SHA256 9845861898e2720eb13d62c9619209884b28193e6e2c3ae48d64bbf4b9fcb6dd），diffusion_training_complete，errors=[]，reserved_years_opened=false。已读取完整JSON，30 epochs/54660 updates/874350 presentations，29145训练，参数2156193；残差RMS .242836205136807（256次训练观测、75548目标格点）。v-MSE epoch1 .5066804534 → epoch30 .430648（中间有波动）；小规模双年CRPS epoch1/5/10/15/20/25/30=.166896730/.163419696/.167881537/.168545160/.163100057/.162926994/.162561788，best epoch30，checkpoint SHA256 97c003f0af56f3b26c439d4c36e1a432e9519f532ce1bb04a1bf695184a6722b。训练曲线平台趋势但best位于预算终点，不证明全局收敛；先冻结采样研究，不直接重训。
+
+正式开发评价每年288次观测/864固定扇区、16成员/20步DDIM（2007/2015报告用时115.42/114.64秒，不能泛化为所有设备耗时）：
+
+| 指标 | 2007 C1 | 2007 diffusion mean | 2015 C1 | 2015 diffusion mean |
+|---|---:|---:|---:|---:|
+| RMSE | .488249 | .495620 | .604222 | .615966 |
+| MAE | .198448 | .206204 | .264671 | .276676 |
+| Bias | -.041545 | -.013358 | -.045492 | -.007703 |
+| Peak AE | 3.020286 | 2.676542 | 3.195008 | 2.873759 |
+| Peak ratio | .439446 | .594972 | .503417 | .617578 |
+| Strong RMSE | 1.758362 | 1.697005 | 1.745029 | 1.700241 |
+| Edge MAE | .206877 | .224740 | .266932 | .290277 |
+| Edge ratio | .353955 | .774943 | .335599 | .613469 |
+
+均值RMSE相对C1增加1.51%/1.94%，delta +.0073705743 CI[.0039807114,.0105259237]、+.0117441924 CI[.0077022565,.0157444416]，75/288、68/288 wins；相对插值RMSE .628191/.774897 降21.10%/20.51%，262/288、271/288 wins。Peak AE降低11.38%/10.05%，strong RMSE降低3.49%/2.57%，但edge MAE增加8.63%/8.75%，不宣称结构位置更准。单成员平均RMSE .650037/.828504，peak ratio1.288030/1.196233、edge ratio1.424715/1.225486，过冲风险；不做oracle选样。
+
+| 概率方法/指标 | 2007 | 2015 |
+|---|---:|---:|
+| C1 degenerate CRPS | .198448 | .264671 |
+| iid Gaussian residual CRPS | .178770 | .226477 |
+| diffusion CRPS | .142628 | .191966 |
+| diffusion fair CRPS | .135228 | .181438 |
+| iid fair CRPS | .170918 | .217123 |
+| diffusion coverage80 | .692277 | .687529 |
+| diffusion width80 | .440624 | .632886 |
+| iid coverage80 | .861683 | .823960 |
+| iid width80 | .500706 | .597944 |
+| diffusion variogram | .080261 | .097708 |
+| C1 variogram | .110210 | .131934 |
+| iid variogram | .149674 | .156750 |
+
+CRPS相对C1降低28.13%/27.47%，相对iid降低20.22%/15.24%，概率和高值收益成立于同目标开发集，不代表独立测试、所有概率模型或全球图优势。真实zero/weak/strong条件下coverage80分别.693341/.593521/.395859及.684788/.653461/.475400；真实通量分层仅诊断，非严格条件校准。有限集合分位插值及零点质量可能影响coverage，但汇总文件无逐成员，未确认原因。单seed、acquisition bootstrap描述性。无保留年访问。
+
+### Stage 9.3 冻结后处理与独立概率/点预测产品
+
+新增 [scripts/stage9_calibrate.py](scripts/stage9_calibrate.py)，初始commit 5f9708ff4d65d30e2fadb80911e2354bf928f564，最终commit 23cccee53024ce9c8c31d6a089e7eb5948adc480，blob 514bba65f81346b735fd367e4f2c0a820f4e090d，全文读回一致。认证Stage9报告/最佳权重、Stage7报告/C1权重、原helper指纹、两个语料manifest、逐验证NPZ与几何；只加载原每年288开发观测，不加载保留年或训练NPZ，不训练/改权重。原每年48 checkpoint选择观测用于调参，剩余240用于开发检查，二者case不重叠；剩余数据此前已参与C1开发和Stage9最终汇总，不能称独立盲测。20步8成员先复现原epoch30选优RMSE/CRPS(5e-5容差)，全量288再复现20步16成员RMSE/CRPS。
+
+固定同case/width/draw初始噪声，tune比较10/20/50/100 DDIM步及嵌套8/16/32/64成员（先生成64再评分prefix，不重复生成小集合）。以64成员双年等权CRPS，选距最优不超过1%且步数最少者；64成员用于最终开发评价，成员数量扫描用于诊断，不宣称64已充分尾部收敛。扫描计算3317760逐样本denoiser前向等价量，另需选中步数的校准fit和全288/year评估、20步16成员复现（若选中20步则复用前16）；不估计真实服务器耗时。
+
+后处理对数空间：l_j=log1p(F_j)，center=成员l_j均值，l'_j=(1-mix)*log1p(C1)+mix*center+shift+spread*(l_j-center)，F'_j=expm1(max(0,l'_j))；mix=0/.5/1，spread=.75/1/1.25/1.5，shift=-.05/0/.05，共36个固定候选，含严格identity(1,1,0)，无需再训练，非负无上限。扩散和iid各自同网格同规则拟合：每年CRPS不超过各自raw的101%，选两年|coverage80-.8|平均最小，平局优先较低CRPS；同时记录纯CRPS最小候选供解释，不以其替代预设选择。1%为开发启发式非统计非劣界值；不可用真值分层在推理选择系数。若无收益identity保留。评估calibrated iid避免把通用校准收益当扩散独有优势。另独立点产品物理空间blend=(1-lambda)*C1+lambda*raw ensemble mean，lambda=0/.25/.5/.75/1；同两年度RMSE各<=C1*1.01条件下最小等权归一化strong RMSE/peak AE/edge MAE，另记录最小RMSE lambda；lambda=0为可用退路。点产品不必等于概率产品的均值，报告清晰区分，不借点混合掩盖概率问题。
+
+全576固定观测同时报告all/tune/remaining，并按年、宽度、acquisition等权；C1、原Stage9、选中采样扩散、校准扩散、iid、同规则校准iid、点hybrid及插值。集合均值与逐成员平均指标（raw/selected/calibrated diffusion）；CRPS/fair CRPS、variogram、50/80/90/95% coverage与宽度、80%上下尾miss、lower80严格零比例、非插值外向order-statistic覆盖/宽度、tie-aware randomized verification rank 10 bins、exact zero/nearzero<=.01/strong>=1 Brier与预测/观测频率及分箱可靠性mass/p/y（按sector/acquisition等权，不把有限集合rank当精确连续CDF PIT）。配对RMSE/CRPS差及描述性acquisition bootstrap，逐扇区JSONL留服务器。冻结配置写入报告，后续仅根据remaining开发检查决定是否采用；若仍有明显不足再考虑训练或更强概率基线，不能用2008/09/16调参。当前仍仅验证query observed-support人工遮挡，并非自然未测全球图。
+
+源码提交后读回一致，完整Python自测及NPU smoke尚未实际执行。自测含原扩散数学/网络测试、变换identity与非负、CRPS一致性、rank归一、零/高值事件Brier；smoke每年2 tune+2 remaining、2/4步与2/4成员，独立目录。新脚本无训练或自动断点续跑；中断保留已有报告，若需重跑用新--output-root，不删原记录。运行：
+```bash
+cd /home/docker/code/Aurora_DDPM_total
+git pull --ff-only origin main
+python -B aurora_v2/scripts/stage9_calibrate.py --self-test && python -B aurora_v2/scripts/stage9_calibrate.py --smoke --device npu:0
+mkdir -p logs
+nohup python -u -B aurora_v2/scripts/stage9_calibrate.py --device npu:0 > logs/stage9_calibrate.log 2>&1 < /dev/null &
+```
+只返回 stage9_calibrate/stage9_calibrate_summary.json；smoke失败返回stage9_calibrate_smoke同名报告，不启动正式评价。V1、先前权重和语料保持不变。

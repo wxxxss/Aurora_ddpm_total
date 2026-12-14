@@ -300,7 +300,7 @@ def main():
             "state":"only Q has noisy residual; U outside K|Q has no label or sampled value",
             "diffusion":"cosine alpha_bar, T=200, exact alpha_bar[T]=0, v prediction, masked MSE",
             "sampler":"deterministic DDIM update with independent Gaussian initial fields, final nonnegative projection, no upper cap",
-            "selection":"every 5 epochs and final, 48 acquisitions/year, 8 draws 20 steps; min equal-year empirical CRPS",
+            "selection":"epoch 1, every 5 epochs and final, 48 acquisitions/year, 8 draws 20 steps; min equal-year empirical CRPS",
             "final":"fixed 288 acquisitions/year, 16 draws 20 steps, no independent testing",
             "stochastic_control":"independent Gaussian log residual with same training-only RMS and final nonnegative projection, same noise fields",
             "training":"AdamW lr 2e-4 wd1e-4, cosine eta_min1e-6, FP32 clip1, batch16",
@@ -378,6 +378,7 @@ def main():
             p.write_json(dest,report)
             print(f"epoch {done}/{epochs} updates={updates} v-MSE={total/count:.6f} CRPS={rec.get('balanced_crps')}",flush=True)
         p.require(done==epochs and updates==epochs*math.ceil(len(tr)/BS) and presentations==epochs*len(tr) and best is not None,"Budget mismatch")
+        best.update(residual_scale=scale,base_checkpoint_sha256=BASE_CKPT,alpha_bar=schedule(),sampling_steps=steps)
         exp.atomic_save(best,out/"best.pth");report["checkpoint_sha256"]=p.sha(out/"best.pth")
         report["best_epoch"]=best["index"];report["best_selection_crps"]=best["selection_rmse"]
         model.load_state_dict(best["model"],strict=True);report["final_validation"]={}

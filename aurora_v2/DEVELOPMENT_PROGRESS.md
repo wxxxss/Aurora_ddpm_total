@@ -2,7 +2,7 @@
 
 2026-12-12：作者确认恢复新模型开发。V1 R01–R07 内容及文件整合完成，实际投稿条件仍由作者落实。V2 不修改 V1 模型、权重、归一化、实验或稿件。诊断证据见 [D0–D8 与 Stage 5a](../paper_modif/Second_revision/Model_Diagnostic/DIAGNOSTIC_PROGRESS.md)。
 
-## 当前阶段：Stage 7 全量真实域物理通量与空间差分损失消融
+## 当前阶段：Stage 7 全量真实域损失函数消融
 
 | 阶段 | 目标 | 状态 |
 |---|---|---|
@@ -14,7 +14,7 @@
 | 6a.3 | 扩容训练及等预算对照 | 88+20轮完成，2015改善，结构瓶颈仍在 |
 | 6b.1 | 新年度先验及同配对基线 | 15097新增先验及基线评价全部完成 |
 | 6b.2 | 先验/残差U-Net配对子集严格比较 | 三组均完成，当前先验无稳定收益 |
-| 7 | 全量物理通量和空间差分损失消融 | 代码已提交，待服务器自测及训练 |
+| 7 | 物理通量与空间差分损失四组消融 | 代码已提交，待自测/Smoke/训练 |
 | 7 | 无旧硬上限的通量表示、峰值/差分损失控制对照 | 待6 |
 | 8 | 同数据/同预算 FiLM 有无条件对照 | 待7 |
 | 9 | 显式观测条件扩散及概率预测检验 | 待确定性基线 |
@@ -303,3 +303,40 @@ mkdir -p logs
 nohup python -u -B aurora_v2/scripts/stage7_train.py --device npu:0 --epochs 15 > logs/stage7_train.log 2>&1 < /dev/null &
 ```
 仅回 stage7_train/stage7_summary.json；smoke失败回stage7_smoke同名报告，不启动正式训练。中断同配置加--resume并追加日志，先确认旧进程退出。输出不覆盖V1/A2/B0–B2；不重新生成先验或原始语料。后续按结果决定损失及FiLM控制，再进入真正mask-aware扩散，而非预先假定确定性性能或视觉锐度就是扩散价值。
+
+
+## 6b.2控制实验验收与Stage 7损失消融（2026-12-14）
+
+服务器 stage6b_train_summary.json（883970 bytes，SHA256 4728d6a10e89a2f20f3b3217fbb9eb3961c1c705bb634d127deb99ad52484665），paired_training_complete、errors=[]、reserved_years_opened=false。已直接读取完整报告，核实三组各30 full epochs、29670 updates/474330 presentations、合计89010/1422990，参数1949153、15811 paired train、5742 paired validation。best epoch B0/B1/B2=23/29/29，dual-year RMSE .6000370995/.5992989930/.6021039675。checkpoint SHA256 B0 014d3d4f235c59ed9b2a4e9331b6238e355e435b5d876d38436e713fca5a9fdf，B1 12818a53502fd37103e29c22186277ab5b80c0b5bd5af3659bcd675d07dbc40b，B2 b6a360046a49c779a9aa647ca32f7c7793f8c1b3cbcb4b2cb6db9aeac9466e34。
+
+固定每年288 acquisition/864扇区：
+
+| 方法 | 2007 RMSE | 2015 RMSE | 2007 peak ratio | 2015 peak ratio | 2007 edge ratio | 2015 edge ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| A2 full-data direct | .546614 | .644914 | .456608 | .493330 | .333777 | .332538 |
+| B0 no_prior | .550192 | .649882 | .445927 | .477743 | .339931 | .322964 |
+| B1 prior_input | .550744 | .647854 | .441378 | .469028 | .325140 | .314723 |
+| B2 prior_residual | .552204 | .652004 | .437110 | .467361 | .320653 | .318946 |
+
+B1-B0 RMSE差2007 +.0005517942、描述性acquisition bootstrap95% [-.0010544783,.0021440438]，2015 -.0020280073 [-.0049494512,.0007749280]，均144/288 wins。B2-B1 +.0014601742 [-.0004795188,.0034302602]、+.0041497749 [.0006144687,.0082549131]。全5742配对验证A2/B0/B1/B2 RMSE：2007 .551854/.553860/.554566/.555167；2015 .649045/.652396/.651315/.654883。没有稳定先验增益证据，B2未获得预期优势，峰值/差分幅度瓶颈持续。结果限制于本先验生成协议、潜在残差参数化、单seed和开发验证，不能证明其他物理条件无价值；A2用更多数据及不同训练协议，不是严格的先验消融。作者已批准下一阶段：冻结所有6b模型与先验，暂不强制OVATION，不继续残差结构训练；以全29145观测的A2为Stage7基础，仍不开启2008/09/16。
+
+### Stage7四组同初始化损失消融
+
+新增 [scripts/stage7_loss_ablation.py](scripts/stage7_loss_ablation.py) commit 6e059a638ec08c3d8b3d888e401358077cd5496a，blob b12e8fbbc15ba4f35f1949a4647d53d3150135b4，GitHub全文读回一致。认证6a.3/6b.2报告SHA、A2 best SHA与原模块/两个数据manifest及逐样本NPZ SHA。训练29145、验证2007 4895/2015 4924；旧两年各288全观测选择集ID完全一致，同时重评6b.2两年各288配对参考子集（不参与选优或校准）。在训练前复现冻结A2两种子集RMSE容差5e-5；不读取任何先验或太阳风输入，不修改V1和之前权重。
+
+四组均从同一A2 best权重随机性seed20261212、新AdamW初始化；C0仅log-MSE，C1加物理Huber，C2加观测支持的有符号相邻差分Huber，C3同时加两项。架构仍1948865参数、5通道、softplus+expm1，F0=1 erg cm^-2 s^-1，不设物理通量上限；两Huber delta=1（在F/F0无量纲量上）。Q-only per-acquisition log MSE/physical Huber；边集合两端均属于S=K|Q且至少一端Q，MLAT不环绕、MLT周期相邻，预测图先硬保留K真值，未测位置不作监督，无有效边时该样本边损失为0。以相邻差分误差而非TV/锐化为目标，边并非距离归一化的物理梯度。评估继续沿用原within-Q edge MAE/ratio（训练边额外含K-Q边界，区别明确）。
+
+辅助损失权重只在冻结A2的256个训练acquisition（16 batch，固定抽样，mask epoch107）上标定：对输出z求各loss梯度L2范数，取每batch log/aux范数比中位数的0.5倍，权重上限1；两项独立标定，C3沿用同权重。报告样本ID、各batch范数、损失值与是否触发权重上限。此为初始梯度尺度启发式而非参数梯度或保证全训练期平衡；不使用验证或保留年估权，不自适应改变权重。所有loss与梯度非有限即阻塞，不用通量截断掩盖异常。
+
+统一batch16、20 full epochs、AdamW lr5e-5 wd1e-4、cosine eta_min1e-6、FP32、grad clip1、动态Mask epoch108+index、相同抽样排列；不各自早停。每组36440 updates/582900 presentations，四组合计145760/2331600。C0也是继续训练控制，不以冻结A2替代；参数不是全局最优。主选择仍最小两年等权物理RMSE，另保留每年度RMSE不超过冻结A2对应值1%时，strong RMSE、peak absolute error、edge MAE各自除以同年冻结A2值后取等权平均最小的候选（epoch1+）。1%是工程筛选门槛非统计非劣界值；峰值/差分比和bias继续报告但不单独选优。若无合格候选报告null，若结构与主选同一epoch只评一次。双固定开发子集、全部9819验证均重评冻结A2、各组主选与不同结构候选；选择集额外重评零值/普通插值。保存对C0及A2的配对RMSE差及描述性acquisition bootstrap、逐宽指标、逐扇区JSONL，开发验证不是独立测试。结果优先看高通量RMSE、峰值绝对误差、edge MAE与偏差是否改善，而非仅ratio升高。根据结果选择确定性基础后再Stage8/9。
+
+每组每epoch原子保存模型、optimizer/scheduler、主及结构候选、历史、固定标定权重，Linux flock排他；同配置--resume，已完成组从状态加载、不重复训练，重算中断未保存的epoch。恢复不保证NPU逐位一致。当前已在本地CPU独立执行与新脚本同定义的核心loss函数测试（Huber数值、跨MLT seam、未测区和非Q输出扰动不影响loss、Q-only梯度、空边集、完美预测）；通过。尚未执行完整GitHub脚本自测/NPU smoke，不能称整套训练已测试通过。完整自测复用前序模型/抽样/恢复测试，smoke 8 train +每年8 val、各组1 epoch，独立目录。运行：
+
+```bash
+cd /home/docker/code/Aurora_DDPM_total
+git pull --ff-only origin main
+python -B aurora_v2/scripts/stage7_loss_ablation.py --self-test && python -B aurora_v2/scripts/stage7_loss_ablation.py --smoke --device npu:0
+mkdir -p logs
+nohup python -u -B aurora_v2/scripts/stage7_loss_ablation.py --device npu:0 --epochs 20 > logs/stage7_loss_train.log 2>&1 < /dev/null &
+```
+仅返回 stage7_loss_train/stage7_loss_summary.json；smoke失败返回stage7_loss_smoke同名报告，不继续正式训练。中断确认旧进程退出，同配置添加--resume并追加日志。输出目录须独立；保留旧运行，不覆盖。所有结果私有留服务器，测试年冻结。Stage7尚未实际训练。

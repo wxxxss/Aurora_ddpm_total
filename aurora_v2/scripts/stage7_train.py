@@ -70,6 +70,8 @@ def self_test():
     y2=y.clone();y2[0,0,0,50]=10000.
     z2=z.detach().clone();z2[0,0,0,50]=1000.
     assert torch.equal(l.detach(),losses(z2,y2,q,x,"physical_edge")[0])
+    # K-K and unobserved edges are not supervised, even if their truth changes.
+    assert torch.equal(losses(z2,y2,q,x,"log_control")[0],b.loss_fn(z2,y2,q))
     z3=torch.log1p(y)
     assert all(abs(float(v))<1e-6 for v in losses(z3,y,q,x,"physical_edge")[1])
     s=np.ones((80,96),bool);g=np.ones((80,96),np.float32)
@@ -225,12 +227,13 @@ def main():
                     model.load_state_dict(ck["model"],strict=True);comparisons[name]=b.evaluate(model,loaders[y],device)
                 report["paired_results"][y]={name:b.aggregate(rows) for name,rows in comparisons.items()}
                 report["paired_contrasts"][y]={a:{r:exp.contrast(comparisons[a],comparisons[r]) for r in
-                    ("frozen_A2","log_control" if not a.endswith("_endpoint") else "log_control_endpoint") if r!=a}
+                    ("frozen_A2","log_control" if not a.endswith("_endpoint") else "log_control_endpoint",
+                     "physical" if not a.endswith("_endpoint") else "physical_endpoint") if r!=a}
                     for a in bests}
                 for name,rows in comparisons.items():
                     for r in rows:mf.write(json.dumps(dict(year=y,method=name,**r),allow_nan=False)+"\n")
                 report["full_validation"][y]={}
-                for name in ("frozen_A2",*ARMS):
+                for name in candidates:
                     model.load_state_dict(candidates[name]["model"],strict=True)
                     rows=b.evaluate(model,exp.loader(va[y]),device)
                     report["full_validation"][y][name]=b.aggregate(rows)

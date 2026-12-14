@@ -2,7 +2,7 @@
 
 2026-12-12：作者确认恢复新模型开发。V1 R01–R07 内容及文件整合完成，实际投稿条件仍由作者落实。V2 不修改 V1 模型、权重、归一化、实验或稿件。诊断证据见 [D0–D8 与 Stage 5a](../paper_modif/Second_revision/Model_Diagnostic/DIAGNOSTIC_PROGRESS.md)。
 
-## 当前阶段：Stage 7 全量真实域损失函数消融
+## 当前阶段：Stage 8 太阳风FiLM控制实验
 
 | 阶段 | 目标 | 状态 |
 |---|---|---|
@@ -14,8 +14,8 @@
 | 6a.3 | 扩容训练及等预算对照 | 88+20轮完成，2015改善，结构瓶颈仍在 |
 | 6b.1 | 新年度先验及同配对基线 | 15097新增先验及基线评价全部完成 |
 | 6b.2 | 先验/残差U-Net配对子集严格比较 | 三组均完成，当前先验无稳定收益 |
-| 7 | 物理通量与空间差分损失四组消融 | 代码已提交，待自测/Smoke/训练 |
-| 8 | 同数据/同预算 FiLM 有无条件对照 | 待7 |
+| 7 | 物理通量与空间差分损失四组消融 | 四组完成，C1结构候选，收益有限 |
+| 8 | 同配对FiLM条件及常数控制 | 代码已提交，待自测/Smoke/训练 |
 | 9 | 显式观测条件扩散及概率预测检验 | 待确定性基线 |
 | 10 | 冻结模型后2016时间外推、2008历史未见年、2009后备 | 未开启 |
 
@@ -339,3 +339,32 @@ mkdir -p logs
 nohup python -u -B aurora_v2/scripts/stage7_loss_ablation.py --device npu:0 --epochs 20 > logs/stage7_loss_train.log 2>&1 < /dev/null &
 ```
 仅返回 stage7_loss_train/stage7_loss_summary.json；smoke失败返回stage7_loss_smoke同名报告，不继续正式训练。中断确认旧进程退出，同配置添加--resume并追加日志。输出目录须独立；保留旧运行，不覆盖。所有结果私有留服务器，测试年冻结。Stage7尚未实际训练。
+
+
+## Stage 7验收与Stage 8太阳风FiLM对照（2026-12-14）
+
+服务器 stage7_loss_summary.json 997451 bytes，SHA256 5074c7f1673ef3d8eb0555ff77a5c479c4f62cc5902f4a69ba48bb2a84a68116。loss_ablation_complete、errors=[]、reserved_years_opened=false。四组各20 epochs、36440 updates/582900 presentations；总145760/2331600。256训练观测标定，16/16 batch有效，physical weight .2900007431739351、edge weight .21965240404748626，未触发上限。
+
+| 模型 | 2007 RMSE | 2015 RMSE | 双年RMSE | 主选epoch | 结构选epoch/score |
+|---|---:|---:|---:|---:|---:|
+| A2 frozen | .489648 | .606977 | .548312 | — | — |
+| C0 | .488497 | .605313 | .546904727 | 11 | 8/1.001786 |
+| C1 | .487754 | .604433 | .546093756 | 14 | 11/.996341 |
+| C2 | .487986 | .605371 | .546678499 | 14 | 11/1.002567 |
+| C3 | .487685 | .604470 | .546077356 | 14 | 11/.997709 |
+
+C1-C0主选配对delta2007 -.000742136 CI[-.001601958,.000077527]；2015 -.000879805 CI[-.002267238,.000429756]。C3-C0两年CI也跨零；C3比C1双年RMSE仅低.0000164，不支持继续增加差分损失复杂度。C1_structure最低结构综合误差.996341（相对冻结A2降低.366%），双年RMSE .546235649，2007/2015 .488249/.604222；peak ratio .439446/.503417、edge ratio .353955/.335599，未解决幅值压缩及平滑。全验证4895/4924：A2 RMSE .502412/.638755→C1_structure .500916/.635328，peak AE3.032026/3.386468→3.030424/3.333563，strong RMSE1.777032/1.809984→1.776372/1.801296，edge MAE .212995/.280053→.212633/.279633；边幅比仍低于A2。C1_structure为后续折中候选，SHA256 2a01ba3a8213059ed0bee3608158c05ce846efaa7843fed071350bc317ddf561，C1主选另留。此为基于开发集选择，不是独立验证或已证明物理损失显著有效；不宣称过平滑已解决，也不继续盲扫损失。保留A2与全部C组权重。
+
+Stage8新增 [scripts/stage8_film.py](scripts/stage8_film.py) commit 4096e4d5b887427b8baac0413d0e489ca6c722d5，blob ccbd3ce8f873503edc733ec7de3046a6ddd91143；全文读回一致。两组配对训练15811/验证5742；不使用OVATION，不改已有数据。认证Stage7 report、C1_structure权重和helper/manifest/逐NPZ指纹。五个原已配对的acquisition-mean OMNI变量(BX_GSE,BY_GSM,BZ_GSM,V,P)用训练配对子集均值和总体std标准化，不剪裁，不使用验证值拟合。仅配对数据训练，完整OMNI样本选择可能偏置，实际输入缺失时不能假装零向量是缺测训练；全量C1另作无条件可用模型。任务是同时段观测重建而非未来预报。
+
+两组同C1_structure初始化、相同新增MLP 5→64→512(SiLU)、末层零初始化使256通道瓶颈 FiLM x*(1+gain)+shift 初始恒等；constant_control输入恒为标准化零向量，仍有可训练常数仿射，film_solar输入实际标准化太阳风。新增33664个参数（Linear5→64为384，64→512为33280），实际参数由报告核实。共享动态mask epoch128+i、样本排列、seed20261212、C1 loss(logMSE+.2900007431739351*physical Huber)，AdamW lr5e-5 wd1e-4 FP32 clip1、cosine eta_min1e-6、20完整epoch固定预算、batch16；各19780 updates/316220 presentations，合计39560/632440。按同配对两年等权RMSE选优，每年288/864固定Stage7 paired_reference_case_ids，先复现冻结C1 RMSE .545905/.640289 容差5e-5。完整5742配对验证同样评分。条件模型另外用标准化零向量和同年按固定顺序循环半队列置换（同观测三宽同一置换）诊断正确条件是否比错误条件有益；分布偏移仅作敏感性分析，不当作因果或真实缺测性能。与同配对常数控制比较条件收益，冻结全量C1为实践参考，不当作纯条件消融。所有验证仍参与开发，不能代替独立测试。每轮原子checkpoint、目录锁、同配置resume、scaler一致性检查。CPU自测复用Stage7并验证恒等初始化、条件梯度、train-only scaler及置换；新脚本未执行完整CPU自测或NPU smoke，不声称训练已完成。仅提交技术源码及汇总，不上传数据或权重。
+
+运行：
+```bash
+cd /home/docker/code/Aurora_DDPM_total
+git pull --ff-only origin main
+python -B aurora_v2/scripts/stage8_film.py --self-test && python -B aurora_v2/scripts/stage8_film.py --smoke --device npu:0
+mkdir -p logs
+nohup python -u -B aurora_v2/scripts/stage8_film.py --device npu:0 --epochs 20 > logs/stage8_film_train.log 2>&1 < /dev/null &
+```
+只返回 stage8_film_train/stage8_film_summary.json；smoke失败返回stage8_film_smoke同名报告，不继续。中断确认旧进程退出后同配置加--resume。2008/09/16仍冻结。Stage9拟以冻结的真实域确定性预测为条件，严格设计S/K/Q/U及训练推理一致的扩散监督，不把未知真实区域填零当标签；FiLM是否保留依据Stage8结果。

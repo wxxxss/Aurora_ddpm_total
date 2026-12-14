@@ -2,7 +2,7 @@
 
 2026-12-12：作者确认恢复新模型开发。V1 R01–R07 内容及文件整合完成，实际投稿条件仍由作者落实。V2 不修改 V1 模型、权重、归一化、实验或稿件。诊断证据见 [D0–D8 与 Stage 5a](../paper_modif/Second_revision/Model_Diagnostic/DIAGNOSTIC_PROGRESS.md)。
 
-## 当前阶段：Stage 8 太阳风FiLM控制实验
+## 当前阶段：Stage 9.1–9.2 真实域查询掩码残差扩散
 
 | 阶段 | 目标 | 状态 |
 |---|---|---|
@@ -15,8 +15,9 @@
 | 6b.1 | 新年度先验及同配对基线 | 15097新增先验及基线评价全部完成 |
 | 6b.2 | 先验/残差U-Net配对子集严格比较 | 三组均完成，当前先验无稳定收益 |
 | 7 | 物理通量与空间差分损失四组消融 | 四组完成，C1结构候选，收益有限 |
-| 8 | 同配对FiLM条件及常数控制 | 代码已提交，待自测/Smoke/训练 |
-| 9 | 显式观测条件扩散及概率预测检验 | 待确定性基线 |
+| 8 | 同配对FiLM条件及常数控制 | 两组完成，微弱收益，暂不强制输入 |
+| 9.1–9.2 | 显式查询掩码真实域残差扩散训练与采样 | 代码已提交，待自测/Smoke/训练 |
+| 9.3 | 概率校准与采样敏感性 | 待首轮扩散结果 |
 | 10 | 冻结模型后2016时间外推、2008历史未见年、2009后备 | 未开启 |
 
 当前冻结时间划分：2006-02–12、2010–14 train（29145合格观测）；2007/2015 validation（4895/4924合格观测）；2016未来时间外推测试候选、2008历史未见年度测试候选、2009后备。2005及2006-01排除训练和调参；2008/2009/2016不读取通量或统计。原始候选数不是最终合格样本。Stage5a 抽查69次通过基础网格检查，23开发月预期NPY缺失，不能当作原始CDF不存在。
@@ -368,3 +369,36 @@ mkdir -p logs
 nohup python -u -B aurora_v2/scripts/stage8_film.py --device npu:0 --epochs 20 > logs/stage8_film_train.log 2>&1 < /dev/null &
 ```
 只返回 stage8_film_train/stage8_film_summary.json；smoke失败返回stage8_film_smoke同名报告，不继续。中断确认旧进程退出后同配置加--resume。2008/09/16仍冻结。Stage9拟以冻结的真实域确定性预测为条件，严格设计S/K/Q/U及训练推理一致的扩散监督，不把未知真实区域填零当标签；FiLM是否保留依据Stage8结果。
+
+
+## Stage 8验收与Stage 9真实域查询掩码残差扩散（2026-12-14）
+
+服务器 stage8_film_summary.json（477184 bytes，SHA256 5984169514f07ade9169c443c2567452ab922e6ccfeffcafc631cdcf87fe7b96），film_ablation_complete、errors=[]、reserved_years_opened=false。两组各20 full epochs、19780 updates、316220 presentations，参数1982529，best epoch均13；训练15811，配对验证5742。checkpoint SHA256 constant f5030a546ed1c005e47ba6b43c5d68cccc366feffe335bf4c3a710661aee8bac；solar 0e9ee190d3679481333c7038f96e5b68b62795f946e2969e7193ecc99ad76507。训练配对scaler五维mean=[.1443416334,-.0019487640,.0026916739,410.6072152,1.8473570]，population std=[2.9269105,3.5227463,2.7696846,89.2520338,1.3563286]。
+
+| 固定同配对子集 | 2007 RMSE | 2015 RMSE |
+|---|---:|---:|
+| frozen C1 | .5459050 | .6402885 |
+| constant control | .5435453 | .6387256 |
+| true solar | .5427736 | .6380423 |
+| zero solar | .5437662 | .6386360 |
+| permuted solar | .5435860 | .6383157 |
+
+双年等权constant .5911354611、true .5904079555（改善.123%）；true-constant delta 2007 -.0007717767 CI[-.0012329894,-.0003316196] 182/288 wins、2015 -.0006832347 CI[-.0014913487,.0001356807] 164/288；true-permuted delta -.0008124366 CI[-.0016351384,.0000371651]、-.0002734047 CI[-.0013840915,.0008634931]。全配对constant→true 2007 .5486072→.5480839、2015 .6445812→.6435543，幅度小。真实条件在固定2007有微弱收益，2015及错配诊断未确立一致优势，单seed、开发验证、acquisition bootstrap描述性、并非物理因果。当前同时段5维均值及bottleneck FiLM不支持强制太阳风条件，不证明太阳风物理无关。保留所有已有权重与先验，下一阶段使用全部29145训练观测及冻结C1_structure，不使用OVATION/solar，后续有需要再验证可选条件。
+
+### Stage 9.1/9.2首次真实观测域扩散
+
+新增 [scripts/stage9_diffusion.py](scripts/stage9_diffusion.py)，最终commit d68e0613ca4364556e0a382e0884f95efd9cb36b，blob 4cb46a0e74eb55feec24c68058b76caa2a8119aa，全文读回一致。固定Stage7/8报告及C1_structure checkpoint SHA、原helper/manifest/NPZ；认证29145 train及固定2007/2015各288开发验证的身份及几何；不打开2008/09/16、未选中的全量验证NPZ暂不重评。复现固定C1 RMSE容差5e-5。训练C1冻结不反传；新8通道U-Net输入5通道K log flux/known mask/coordinates + C1 log estimate + explicit Q + noisy log residual，沿用32/64/128/256及MLT周期卷积、GN、SiLU和跳接，时间正弦余弦64维MLP128、七处time FiLM恒等初始化、新denoiser随机初始化。无太阳风/OVATION输入。S原始support仅用于构造人工隐藏Q和K=S\Q，U=outside(K|Q)无真值无伪零残差；网络只见K及显式查询Q，训练和推理扩散状态均仅在Q，Q外状态零只是数值占位不是标签。Q是请求区域，真实测试Q=S交几何扇区，故可能编码原swath支持几何；不能声称已验证自然未观测区域或全球完整图。reconstruct_query仅接受已知物理通量与K、独立Q、噪声，K/Q不重叠，K硬保留原值，K|Q以外NaN，不能自动用原S推理。只验证已观测留出几何；更大/不同查询范围属分布外，后续另验。
+
+r0=(log1p(F/F0)-mu)/scale, F0=1 erg cm^-2 s^-1，mu为冻结C1 log预测。scale为256训练观测（mask epoch148）目标像素残差RMS、floor .05，train-only固定，不裁高值。T=200 cosine cumulative alpha，alpha_bar[0]=1、alpha_bar[T]=0精确纯噪声端点。训练均匀t=1..T，r_t=A*r0+B*epsilon，v=A*epsilon-B*r0，A=sqrt(alpha_bar),B=sqrt(1-alpha_bar)；Q-only per-acquisition mean v-MSE。v参数化避免alpha_bar[T]=0的除零。训练CPU逐epoch/batch确定性seed抽噪声与t，动态mask offset149。DDIM eta=0，从Q上的独立高斯场起步，200→0均匀20跳，r0hat=A*r_t-B*vhat，epshat=B*r_t+A*vhat，r_s=A_s*r0hat+B_s*epshat；只在最终log flux clamp_min(0)以保障非负，不设上限。对比V1，不再学习经验模型图像分布或把未测零当目标；最终投影可能产生零点质量，须实际检验校准。
+
+30 full epochs、batch16、1822 updates/epoch，共54660 updates/874350 presentations，AdamW lr2e-4 wd1e-4 FP32 clip1 cosine eta_min1e-6；初始预算不预认定收敛。epoch1及每5轮与最后一轮，在原固定每月24个观测中再按时间ordinal选4个（每年48、144扇区），8独立初噪声场/20步，最小两年等权empirical CRPS选best，不按单次生成RMSE或视觉效果选优。最终原每年288、864扇区共1728，16 draws/20步、固定case/width/draw seed（共552960个denoiser逐样本前向等价量，不含选优评估），记录运行时间。C1退化分布（CRPS=MAE）、同scale独立高斯log残差加C1且同非负投影的简单随机控制（同噪声），普通周期插值点预测。报告ensemble mean物理点指标、逐成员指标平均而非oracle best、经验CRPS与fair CRPS、80% central interval覆盖及宽度、spread、相邻边p=.5 variogram score、按真实零/弱/强通量分层（不是条件校准）；acquisition等权逐宽/总，mean-C1及mean-interp配对RMSE bootstrap，逐扇区JSONL保留服务器。有限16 draws导致分位估计不稳、经验CRPS偏差，fair CRPS补充；不能凭视觉或ratio判断概率有效性，需同目标CRPS、区间宽度覆盖、点精度与结构共同检验。9.3后续增加draw数/采样步数敏感性、校准及独立年度冻结前协议。每轮原子checkpoint和目录锁、同配置resume，最佳权重附scale/alpha_bar/base SHA/sampling steps。初选小子集属于最终固定验证子集，最终仍是开发评价，不是独立测试。
+
+本地CPU已实际测试核心数学函数：cosine端点严格单调、v反演与噪声反演、Q外NaN标签不影响噪声目标、Q外loss梯度0、oracle DDIM轨迹恢复r0、经验及fair CRPS与直接pairwise公式一致；未实际执行完整新脚本、网络训练或NPU Smoke。自测另含网络前反向、query overlay及采样检查。执行：
+```bash
+cd /home/docker/code/Aurora_DDPM_total
+git pull --ff-only origin main
+python -B aurora_v2/scripts/stage9_diffusion.py --self-test && python -B aurora_v2/scripts/stage9_diffusion.py --smoke --device npu:0
+mkdir -p logs
+nohup python -u -B aurora_v2/scripts/stage9_diffusion.py --device npu:0 --epochs 30 > logs/stage9_diffusion_train.log 2>&1 < /dev/null &
+```
+自测和smoke通过才启动正式训练。只返回 stage9_diffusion_train/stage9_diffusion_summary.json；smoke失败返回stage9_diffusion_smoke同名报告，不继续。中断确认旧进程退出同配置加--resume；不覆盖现有实验。V1及保留测试年冻结不变。未宣称扩散优于确定性，待服务器真实结果。

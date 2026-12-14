@@ -102,10 +102,28 @@ def sample(model,x,mu,q,noise,a,scale,steps):
         r=torch.where(q,a[s].sqrt()*r0+(1-a[s]).sqrt()*eps,torch.zeros_like(r))
     # Nonnegative physical projection only at final output; no upper cap.
     z=(mu+scale*r).clamp_min(0)
-    k=x[:,1:2].bool()
     # exact physical known values are overlaid separately using the supplied
     # original observation array, not log roundtrip; return Q values here.
     return torch.where(q,torch.expm1(z),torch.zeros_like(z))
+
+@torch.no_grad()
+def reconstruct_query(model,base,known_flux,known_mask,query_mask,noise,a,scale,steps):
+    """Deployment interface: only known observations and a requested query.
+    All arrays BCHW (one channel); coordinates are the fixed corpus grid.
+    NaN outside known/query denotes undefined, not a predicted physical zero.
+    """
+    k=known_mask.bool();q=query_mask.bool()
+    p.require(known_flux.shape==k.shape==q.shape==noise.shape and k.ndim==4 and
+              k.shape[1:]==(1,80,96),"Query shape")
+    p.require(not bool((k&q).any().item()) and bool(q.flatten(1).any(1).all().item()),"Query overlap or empty")
+    p.require(bool(k.flatten(1).any(1).all().item()),"No known observation")
+    g=torch.where(k,known_flux,torch.zeros_like(known_flux))
+    p.require(bool(torch.isfinite(g).all().item()) and bool((g>=0).all().item()),"Known flux invalid")
+    coord=torch.as_tensor(b.COORDS,device=g.device,dtype=g.dtype).unsqueeze(0).expand(len(g),-1,-1,-1)
+    x=torch.cat((torch.log1p(g),k.to(g.dtype),coord),1)
+    pred=sample(model,x,base(x),q,noise,a,scale,steps)
+    p.require(bool(torch.isfinite(pred).all().item()),"Nonfinite query prediction")
+    return torch.where(k,g,torch.where(q,pred,torch.full_like(g,float("nan"))))
 
 def stable_seed(*parts):
     return int.from_bytes(hashlib.sha256(":".join(map(str,parts)).encode()).digest()[:8],"little")%(2**63-1)
@@ -118,14 +136,17 @@ def probability_metrics(samples,truth,q):
     # samples: [M,H,W] float64, truth [H,W]. Empirical ensemble CRPS.
     z=samples[:,q];y=truth[q];m=len(z)
     p.require(np.isfinite(z).all() and (z>=0).all() and m>=2,"Invalid samples")
-    crps=np.mean(np.abs(z-y),axis=0)-np.sum(np.sort(z,axis=0)*(2*np.arange(1,m+1)-m-1)[:,None],axis=0)/m**2
+    absolute=np.mean(np.abs(z-y),axis=0)
+    pair=np.sum(np.sort(z,axis=0)*(2*np.arange(1,m+1)-m-1)[:,None],axis=0)
+    crps=absolute-pair/m**2
+    fair=absolute-pair/(m*(m-1))
     lo,hi=np.quantile(z,[.1,.9],axis=0)
     # Signed grid differences; joint structure diagnostic via variogram score.
     la=q[1:]&q[:-1];ml=q&np.roll(q,-1,axis=1)
     zd=np.concatenate([(samples[:,1:]-samples[:,:-1])[:,la],(np.roll(samples,-1,axis=2)-samples)[:,ml]],axis=1)
     yd=np.concatenate([(truth[1:]-truth[:-1])[la],(np.roll(truth,-1,axis=1)-truth)[ml]])
     vs=float(np.mean((np.mean(np.abs(zd)**.5,axis=0)-np.abs(yd)**.5)**2)) if len(yd) else None
-    ans={"crps":float(crps.mean()),"coverage80":float(((y>=lo)&(y<=hi)).mean()),"width80":float((hi-lo).mean()),
+    ans={"crps":float(crps.mean()),"fair_crps":float(fair.mean()),"coverage80":float(((y>=lo)&(y<=hi)).mean()),"width80":float((hi-lo).mean()),
          "spread":float(z.std(0).mean()),"variogram":vs}
     for name,mask in (("zero",y==0),("weak",(y>0)&(y<1)),("strong",y>=1)):
         ans["crps_"+name]=float(crps[mask].mean()) if mask.any() else None
@@ -149,17 +170,18 @@ def probabilistic_aggregate(rows):
 
 @torch.no_grad()
 def evaluate(model,base,items,device,a,scale,steps,draws,verbose=False):
-    model.eval();base.eval();rows={"C1":[],"ensemble_mean":[],"mean_member_metrics":[]};prob=[];degenerate=[]
+    model.eval();base.eval();rows={"C1":[],"ensemble_mean":[],"mean_member_metrics":[],"iid_residual_mean":[]};prob=[];degenerate=[];iid_prob=[]
     start=time.perf_counter()
     for batch,(x,y,q,cases,width) in enumerate(exp.loader(items)):
         x=x.to(device);qt=q.to(device);mu=base(x)
         raw=mu.cpu().numpy().astype(np.float64);c1=np.expm1(raw)
-        ensemble=[]
+        ensemble=[];iid=[]
         for j in range(draws):
             noise=fixed_noise(cases,width,j,tuple(q.shape[1:])).to(device)
             pred=sample(model,x,mu,qt,noise,a,scale,steps)
             ensemble.append(pred.cpu().numpy().astype(np.float64))
-        ens=np.stack(ensemble)
+            iid.append(torch.where(qt,torch.expm1((mu+scale*noise).clamp_min(0)),torch.zeros_like(mu)).cpu().numpy().astype(np.float64))
+        ens=np.stack(ensemble);iid=np.stack(iid)
         for i,case in enumerate(cases):
             yy=y[i,0].numpy().astype(np.float64);qq=q[i,0].numpy().astype(bool);v=ens[:,i,0]
             p.require(np.isfinite(v).all(),"Nonfinite ensemble")
@@ -170,12 +192,15 @@ def evaluate(model,base,items,device,a,scale,steps,draws,verbose=False):
             mean={k:float(np.mean([r[k] for r in members if r[k] is not None])) if any(r[k] is not None for r in members) else None for k in members[0]}
             rows["mean_member_metrics"].append(dict(**tag,**mean))
             prob.append(dict(**tag,**probability_metrics(v,yy,qq)))
+            iv=iid[:,i,0]
+            rows["iid_residual_mean"].append(dict(**tag,**b.metrics(iv.mean(0),yy,qq)))
+            iid_prob.append(dict(**tag,**probability_metrics(iv,yy,qq)))
             degenerate.append(dict(**tag,**probability_metrics(np.stack([c1[i,0],c1[i,0]]),yy,qq)))
         if verbose and (batch+1)%10==0:print("Sampling batch",batch+1,flush=True)
     return {"point":{k:b.aggregate(v) for k,v in rows.items()},"probabilistic":probabilistic_aggregate(prob),
-            "degenerate_C1":probabilistic_aggregate(degenerate),
+            "degenerate_C1":probabilistic_aggregate(degenerate),"iid_residual_probability":probabilistic_aggregate(iid_prob),
             "contrast_mean_C1":exp.contrast(rows["ensemble_mean"],rows["C1"]),
-            "seconds":time.perf_counter()-start,"draws":draws,"steps":steps},rows,prob,degenerate
+            "seconds":time.perf_counter()-start,"draws":draws,"steps":steps},rows,prob,degenerate,iid_prob
 
 def calibrate(base,train,device):
     train.epoch=OFFSET-1;indices=exp.sample_indices(len(train),min(CAL_N,len(train)),9,0)
@@ -239,10 +264,10 @@ def self_test():
     assert (pred[~q]==0).all()
     z=sample(model,x,mu,q,noise,a,.5,4);assert torch.isfinite(z).all() and (z>=0).all() and (z[~q]==0).all()
     # exact known preservation, undefined outside K|Q
-    kk=torch.from_numpy(k[None,None]);out=torch.where(kk,y,torch.where(q,z,torch.full_like(z,float("nan"))))
+    kk=torch.from_numpy(k[None,None]);out=reconstruct_query(model,base,torch.where(kk,y,float("nan")),kk,q,noise,a,.5,4)
     assert torch.equal(out[kk],y[kk]) and torch.isnan(out[~(kk|q)]).all()
     v=np.array([[[0.]],[[2.]]]);pr=probability_metrics(v,np.array([[1.]]),np.ones((1,1),bool))
-    assert abs(pr["crps"]-.5)<1e-12 and pr["coverage80"]==1
+    assert abs(pr["crps"]-.5)<1e-12 and abs(pr["fair_crps"])<1e-12 and pr["coverage80"]==1
     print("Stage 9 CPU exact endpoint, v inversion, native unknown invariance, masked gradient, sampling, overlay and CRPS PASS")
 
 def main():
@@ -277,6 +302,7 @@ def main():
             "sampler":"deterministic DDIM update with independent Gaussian initial fields, final nonnegative projection, no upper cap",
             "selection":"every 5 epochs and final, 48 acquisitions/year, 8 draws 20 steps; min equal-year empirical CRPS",
             "final":"fixed 288 acquisitions/year, 16 draws 20 steps, no independent testing",
+            "stochastic_control":"independent Gaussian log residual with same training-only RMS and final nonnegative projection, same noise fields",
             "training":"AdamW lr 2e-4 wd1e-4, cosine eta_min1e-6, FP32 clip1, batch16",
             "limitation":"query-only observed-support benchmark, not validated complete global maps; Q may encode swath geometry"}}
     previous=None
@@ -358,13 +384,13 @@ def main():
         with (out/"final_per_sector.jsonl").open("w") as stream:
             for y,items in sel.items():
                 print("Final ensemble evaluation",y,flush=True)
-                score,rows,prob,degenerate=evaluate(model,base,items,device,a,scale,steps,2 if args.smoke else FINAL_DRAWS,True)
+                score,rows,prob,degenerate,iid_prob=evaluate(model,base,items,device,a,scale,steps,2 if args.smoke else FINAL_DRAWS,True)
                 # Preserve original interpolation comparison on the same query masks.
                 plain=b.baselines(items)
                 score["interpolation"]=b.aggregate(plain["periodic_interpolation"])
                 score["contrast_mean_interpolation"]=exp.contrast(rows["ensemble_mean"],plain["periodic_interpolation"])
                 report["final_validation"][y]=score
-                for name,rr in {**rows,**plain,"ensemble_probability":prob,"degenerate_C1_probability":degenerate}.items():
+                for name,rr in {**rows,**plain,"ensemble_probability":prob,"degenerate_C1_probability":degenerate,"iid_residual_probability":iid_prob}.items():
                     for r in rr:stream.write(json.dumps(dict(year=y,method=name,**r),allow_nan=False)+"\n")
                 stream.flush();p.write_json(dest,report)
         report["status"]="smoke_complete" if args.smoke else "diffusion_training_complete"

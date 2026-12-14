@@ -103,7 +103,7 @@ def calibrate(model,train,device):
             "target_fraction":GRAD_FRACTION,"max_weight":1.,"weights":ratios,
             "method":"median batch output-gradient norm ratio at frozen A2; training only; no validation tuning"}
 
-def structure_score(val,reference):
+def structure_score(val,reference,allow_missing=False):
     # Lower is better. Normalize each absolute error to the frozen A2 value
     # for the same year, then give both years and all three metrics equal weight.
     vals=[]
@@ -111,7 +111,9 @@ def structure_score(val,reference):
         a=val[year]["all"];r=reference[year]["all"]
         if a["rmse"]>r["rmse"]*(1+RMSE_GUARD):return None
         for k in STRUCT_METRICS:
-            p.require(r[k]>0 and a[k] is not None and math.isfinite(a[k]),"Invalid structure metric")
+            valid=r[k] is not None and r[k]>0 and a[k] is not None and math.isfinite(a[k])
+            if not valid and allow_missing:return None
+            p.require(valid,"Invalid structure metric")
             vals.append(a[k]/r[k])
     return float(np.mean(vals))
 
@@ -195,6 +197,12 @@ def main():
             "secondary_selection":{"rmse_guard_each_year_relative_to_frozen_A2":RMSE_GUARD,
                "score":"mean ratio to frozen A2 of strong RMSE, peak absolute error and edge MAE, equally weighted across metrics and years",
                "note":"Development screening rule, not a statistical noninferiority bound; only epochs 1+ eligible"}}}
+    previous=None
+    if args.resume:
+        previous=json.loads(dest.read_text())
+        p.require(previous["config"]==config,"Resume configuration differs; existing report preserved")
+        report=previous.copy();report["status"]="running";report["errors"]=[]
+        report.pop("traceback",None)
     try:
         p.require(p.sha(args.a2_result)==A2_SHA and p.sha(args.a2_result.parent/"best.pth")==A2_CKPT and p.sha(args.b_result)==B_REPORT_SHA,"Reviewed evidence fingerprint changed")
         base=json.loads(args.a2_result.read_text());review=json.loads(args.b_result.read_text())
@@ -202,11 +210,7 @@ def main():
             not base["errors"] and not review["errors"] and base["reserved_years_opened"] is False and review["reserved_years_opened"] is False,"Previous-stage gate")
         for m,key in ((p,"prepare_sha256"),(b,"base_module_sha256"),(exp,"script_sha256"),(identity,"identity_sha256")):
             p.require(config["helpers"][m.__name__]==base["config"][key],"Frozen helper changed: "+m.__name__)
-        previous=None
-        if args.resume:
-            previous=json.loads(dest.read_text())
-            p.require(previous["config"]==config,"Resume configuration differs")
-        else:p.write_json(dest,report)
+        p.write_json(dest,report)
         tr,va,sel,paired=load_data(args,report,base,review)
         torch.set_num_threads(4)
         if args.device.startswith("npu"):
@@ -270,7 +274,7 @@ def main():
                     sums+=np.asarray(values.cpu().tolist())*len(x)
                 val=exp.scores(model,loaders,device);score=exp.composite(val)
                 p.require(math.isfinite(score),"Nonfinite validation")
-                ss=structure_score(val,reference)
+                ss=structure_score(val,reference,allow_missing=args.smoke)
                 sch.step();done=i+1
                 if best is None or score<best["selection_rmse"]:best=exp.snapshot(model,arm,done,updates,score)
                 if ss is not None and (struct is None or ss<struct["structure_score"]):

@@ -83,7 +83,9 @@ def diagnostics(z,y,q,case,w):
 def summary(rows):
     point=b.aggregate([dict(case=r["case"],width=r["width"],**r["point"]) for r in rows])
     prob=[dict(case=r["case"],width=r["width"],**r["prob"]) for r in rows if r.get("prob") is not None]
-    return {"point":point,"probability":d.probabilistic_aggregate(prob) if prob else None}
+    members=[dict(case=r["case"],width=r["width"],**r["member_point"]) for r in rows if "member_point" in r]
+    return {"point":point,"probability":d.probabilistic_aggregate(prob) if prob else None,
+            "mean_member_metrics":b.aggregate(members) if members else None}
 
 def probability(z,y,q,case,w,extra=False):
     out=d.probability_metrics(z,y,q)
@@ -93,6 +95,11 @@ def probability(z,y,q,case,w,extra=False):
 def row(case,w,point,y,q,ensemble=None,extra=False):
     return dict(case=case,width=w,point=b.metrics(point,y,q),
                 prob=None if ensemble is None else probability(ensemble,y,q,case,w,extra))
+
+def mean_members(ensemble,y,q):
+    rr=[b.metrics(v,y,q) for v in ensemble]
+    keys=("rmse","mae","bias","peak_abs_error","peak_ratio","strong_rmse","edge_mae","edge_ratio")
+    return {k:float(np.mean([r[k] for r in rr if r[k] is not None])) if any(r[k] is not None for r in rr) else None for k in keys}
 
 def paired_delta(a,c,key,kind):
     ref={(r["case"],r["width"]):r[kind][key] for r in c}
@@ -154,9 +161,9 @@ def generate(model,base,items,device,a,scale,steps,draws,raw_steps=None,raw_draw
                 None if raw is None else raw[:,i,0].astype(np.float64),None if iid is None else iid[:,i,0].astype(np.float64)
         if (batch+1)%10==0:print("Sampling batch",batch+1,"steps",steps,"draws",draws,flush=True)
 
-def step_sweep(model,base,tune,device,a,scale,steps,draws,report,dest):
+def step_sweep(model,base,tune,device,a,scale,steps,draws,report,dest,review,smoke):
     sweep={}
-    for s in steps:
+    for s in sorted(steps,key=lambda n:(n!=20,n)):
         sweep[str(s)]={}
         for y,items in tune.items():
             start=time.perf_counter();rows={n:[] for n in draws}
@@ -165,7 +172,15 @@ def step_sweep(model,base,tune,device,a,scale,steps,draws,report,dest):
                     v=z[:n];rows[n].append(row(case,w,v.mean(0),g,q,v))
             sweep[str(s)][y]={"metrics":{str(n):summary(v) for n,v in rows.items()},
                              "seconds_all_prefixes":time.perf_counter()-start}
-            report["sampling_sweep"]=sweep;p.write_json(dest,report)
+            report["sampling_sweep"]=sweep
+            if s==20 and not smoke:
+                old=review["history"][-1]["validation"][y]
+                obs=sweep[str(s)][y]["metrics"]["8"]
+                diff={"rmse":abs(obs["point"]["all"]["rmse"]-old["point"]["ensemble_mean"]["all"]["rmse"]),
+                      "crps":abs(obs["probability"]["all"]["crps"]-old["probabilistic"]["all"]["crps"])}
+                report.setdefault("selection_reproduction",{})[y]=diff
+                p.require(max(diff.values())<=5e-5,"Original Stage9 selection reproduction differs "+y)
+            p.write_json(dest,report)
             print("Sweep",s,y,flush=True)
     scores={s:float(np.mean([sweep[str(s)][y]["metrics"][str(max(draws))]["probability"]["all"]["crps"] for y in tune])) for s in steps}
     best=min(scores.values())
@@ -230,7 +245,9 @@ def final_eval(model,base,items,tune,device,a,scale,steps,draws,picks,lam,raw_st
             for case,w,g,q,c1,z,raw,iid in generate(model,base,v,device,a,scale,steps,draws,raw_steps,raw_draws,True):
                 for name,e in (("raw_stage9",raw),("diffusion",z),("diffusion_calibrated",transform(z,c1,q,picks["diffusion"])),
                                ("iid",iid),("iid_calibrated",transform(iid,c1,q,picks["iid"]))):
-                    rows[name].append(row(case,w,e.mean(0),g,q,e,True))
+                    r=row(case,w,e.mean(0),g,q,e,True)
+                    if name in ("raw_stage9","diffusion","diffusion_calibrated"):r["member_point"]=mean_members(e,g,q)
+                    rows[name].append(r)
                 rows["C1"].append(row(case,w,c1,g,q,np.stack([c1,c1]),True))
                 rows["point_hybrid"].append(row(case,w,(1-lam)*c1+lam*z.mean(0),g,q))
                 ir=inter[(case,w)];rows["interpolation"].append(dict(case=case,width=w,point={k:v for k,v in ir.items() if k not in ("case","width")},prob=None))
@@ -320,7 +337,7 @@ def main():
         base=b.UNet().to(device);base.load_state_dict(torch.load(base_ckpt,map_location="cpu",weights_only=True)["model"],strict=True);base.eval().requires_grad_(False)
         steps=(2,4) if args.smoke else STEPS;draws=(2,4) if args.smoke else DRAWS
         report["actual_steps"]=list(steps);report["actual_draws"]=list(draws)
-        chosen=step_sweep(model,base,tune,device,a,scale,steps,draws,report,dest)
+        chosen=step_sweep(model,base,tune,device,a,scale,steps,draws,report,dest,review,args.smoke)
         picks,lam,details=fit(model,base,tune,device,a,scale,chosen,max(draws))
         report["fit"]=details;report["selected_config"]={"steps":chosen,"draws":max(draws),
             "diffusion_calibration":list(picks["diffusion"]),"iid_calibration":list(picks["iid"]),"point_lambda":lam}

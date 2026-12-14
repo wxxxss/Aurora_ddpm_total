@@ -2,7 +2,7 @@
 
 2026-12-12：作者确认恢复新模型开发。V1 R01–R07 内容及文件整合完成，实际投稿条件仍由作者落实。V2 不修改 V1 模型、权重、归一化、实验或稿件。诊断证据见 [D0–D8 与 Stage 5a](../paper_modif/Second_revision/Model_Diagnostic/DIAGNOSTIC_PROGRESS.md)。
 
-## 当前阶段：Stage 6b.1 先验补齐及配对基线
+## 当前阶段：Stage 6b.2 先验输入与残差参数化控制实验
 
 | 阶段 | 目标 | 状态 |
 |---|---|---|
@@ -12,8 +12,8 @@
 | 6a.1 | 首个真实域直接U-Net及同样本插值基线 | 88轮完成，最佳68轮，开发验证通过 |
 | 6a.2 | 多年度真实观测扩容 | 29640新增观测，验收通过 |
 | 6a.3 | 扩容训练及等预算对照 | 88+20轮完成，2015改善，结构瓶颈仍在 |
-| 6b.1 | 新年度先验及同配对基线 | 代码已提交，待服务器生成15097先验 |
-| 6b.2 | 先验/残差U-Net配对子集严格比较 | 待6b.1验收 |
+| 6b.1 | 新年度先验及同配对基线 | 15097新增先验及基线评价全部完成 |
+| 6b.2 | 先验/残差U-Net配对子集严格比较 | 三组控制训练脚本已提交，待服务器执行 |
 | 7 | 无旧硬上限的通量表示、峰值/差分损失控制对照 | 待6 |
 | 8 | 同数据/同预算 FiLM 有无条件对照 | 待7 |
 | 9 | 显式观测条件扩散及概率预测检验 | 待确定性基线 |
@@ -242,3 +242,35 @@ mkdir -p logs
 nohup python -u -B aurora_v2/scripts/stage6b_prepare_prior.py --device npu:0 > logs/stage6b_prior.log 2>&1 < /dev/null &
 ```
 仅返回 stage6b_prior/stage6b_prior_summary.json；失败回报告，输出目录必须新建，目前无断点恢复，若后期评价失败优先复用成功生成的先验而不是全量重跑。代码GitHub读回一致，未实际执行新脚本自测/服务器任务；不声称新prior已经生成或残差模型已训练。V1、2008/09/16冻结不变。
+
+
+## 6b.1验收及6b.2严格同配对训练（2026-12-14）
+
+服务器 stage6b_prior_summary.json 139921 bytes，SHA256 90cbb95b717dcc2fb5e65df25aa0e56256d292eb1e751a40cb17b7602c7f41ab，status prior_and_baselines_complete、errors=[]、training_performed=false、reserved_years_opened=false。逐月复算72月15097新增（train12699/val2398）全部成功，18/18 probes pass，6456旧先验核验，合计21553（train15811、validation5742，2007 3344/2015 2398）。new prior manifest SHA256 f0024c1a5ad93dd6eee1c83983a0971ff69c93645eab1bbb0f5302f3fd31da40；最大新年MLT首尾合并前差2.733968，生成成功不等于物理准确。旧语料及权重未改，测试年冻结。
+
+固定配对验证每年288 acquisition/864扇区（与6a.3全观测子集不同）：
+| 方法 | 2007 RMSE | 2015 RMSE | 2007 peak ratio | 2015 peak ratio | 2007 edge ratio | 2015 edge ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| zero | .772204 | .980066 | 0 | 0 | 0 | 0 |
+| periodic interpolation | .717903 | .816503 | .674358 | .642485 | .633691 | .590108 |
+| direct OVATION | .827894 | .940504 | .527368 | .424223 | 1.003373 | .603711 |
+| OVATION residual interpolation | .725322 | .810002 | .755480 | .674170 | 1.021966 | .772632 |
+| expanded direct U-Net | .546614 | .644914 | .456608 | .493330 | .333777 | .332538 |
+
+残差插值对普通插值2007 RMSE恶化1.03%，2015改善.80%，峰值绝对误差2.592572/3.059686小于普通插值2.630679/3.103421，但edge MAE .293139/.339591高于普通插值 .285174/.331404，不能把edge ratio近1当成结构定位正确。冻结U-Net对插值RMSE降低23.86%/21.01%，对残差插值降低24.64%/20.38%，配对获胜282/288、281/288对残差插值，描述性delta -.1787083 [-.2037530,-.1565308] / -.1650877 [-.1850610,-.1462107]。U-Net峰值abs error3.104264/3.540056、bias -.057816/-.063325；幅度与结构瓶颈仍在。先验潜在补充信息值得严格检验，未证明必然收益。上述仅开发验证。
+
+### 6b.2三组控制实验
+
+新增 [scripts/stage6b_train.py](scripts/stage6b_train.py)，commit 5743fe24fbac7242a623fe5d051b18e1a2e7ac89、blob 838e8350967ea51d97fbdb7d30f6a25b27cc0a59，GitHub全文读回一致。认证6b.1/6a.3报告与权重SHA、旧新语料/先验manifest及逐NPZ SHA、匹配坐标和身份；只读21553配对数据。与6b.1每年288固定选择集ID完全一致。三组同6通道/同U-Net宽度、相同随机初始化参数、相同训练顺序与动态遮挡、相同Q-only log-MSE，不显式输入太阳风。no_prior第6通道恒0，prior_input第6通道log1p(P)，prior_residual第6通道log1p(P)且输出z=softplus(inv_softplus(max(log1p(P),.05))+h+3)，h为同head初始bias=-3的raw输出；signed correction为逆softplus潜在坐标中的残差，不是F=P+R的物理残差；.05是初始锚点的log空间floor而非输出下限，防止P=0的逆变换奇异。相同初始参数不等同相同初始输出，先验残差组的锚点本身属于参数化差异；不能把该组相对direct的变化全部归于物理信息。prior_input vs no_prior隔离输入先验贡献，prior_residual vs prior_input检验参数化及锚定初始化整体作用。模型非负无V1上限，真值隐藏区不进入输入；零通量保留；已知值推理时应硬保留，当前仅Q评分而非完整全球真值。
+
+初始统一预算每组30 full epochs、batch16、AdamW lr3e-4 wd1e-4、FP32、clip1、cosine eta_min1e-6；每轮989 updates、15811呈现，每组29670更新/474330呈现，三组89010/1422990；固定预算不各自早停，按双年度等权RMSE选best。单seed20261212，不预认定30轮足以全局收敛；若触顶仍明显改善可统一追加预算或重跑同配置多seed。与6a.3不同调度和训练数据，不用其作纯先验消融；全量direct仍为实践参考。评价五种原基线+三新模型，验证同目标复现6b.1 RMSE容差5e-5，保留逐宽、峰值、bias、strong、edge指标及配对bootstrap，两年5742全量验证四个神经网络。固定验证参与选优，不独立，仍未证明V1 DDPM同数据优势。每组每轮原子状态、同配置--resume、目录锁，NPU恢复未新验证。CPU自测含共同初始参数/隐藏真值扰动/无先验不变/残差锚点/梯度，NPU smoke 8训练与每年8验证各1轮，正式输出另目录。代码未在当前本地或真实服务器实际执行，必须先自测+smoke。
+
+运行：
+```bash
+cd /home/docker/code/Aurora_DDPM_total
+git pull --ff-only origin main
+python -B aurora_v2/scripts/stage6b_train.py --self-test && python -B aurora_v2/scripts/stage6b_train.py --smoke --device npu:0
+mkdir -p logs
+nohup python -u -B aurora_v2/scripts/stage6b_train.py --device npu:0 --epochs 30 > logs/stage6b_train.log 2>&1 < /dev/null &
+```
+仅返回 stage6b_train/stage6b_train_summary.json；若smoke失败回stage6b_smoke下同名报告，不继续。中断后确认旧进程退出，原参数加--resume，保留已有状态；不改代码/参数直接恢复。先验已齐，不再生成。后续根据同配对结果决定是否保留OVATION和残差参数化，再进行Stage7损失控制；不默认FiLM或扩散必然优于确定性，保留无先验路径。2008/09/16继续冻结。

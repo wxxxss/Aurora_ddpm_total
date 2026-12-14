@@ -15,12 +15,11 @@
 | 6b.1 | 新年度先验及同配对基线 | 15097新增先验及基线评价全部完成 |
 | 6b.2 | 先验/残差U-Net配对子集严格比较 | 三组均完成，当前先验无稳定收益 |
 | 7 | 物理通量与空间差分损失四组消融 | 代码已提交，待自测/Smoke/训练 |
-| 7 | 无旧硬上限的通量表示、峰值/差分损失控制对照 | 待6 |
 | 8 | 同数据/同预算 FiLM 有无条件对照 | 待7 |
 | 9 | 显式观测条件扩散及概率预测检验 | 待确定性基线 |
 | 10 | 冻结模型后2016时间外推、2008历史未见年、2009后备 | 未开启 |
 
-预定时间划分：2006-02–12 train（4497候选）；2007 validation（5003）；2008 reserved test（5039）；2009 reserve（4910）。2005及2006-01排除训练和调参；2008/2009不读取通量或统计。候选数不是最终合格样本。Stage5a 抽查69次通过基础网格检查，23开发月预期NPY缺失，不能当作原始CDF不存在。
+当前冻结时间划分：2006-02–12、2010–14 train（29145合格观测）；2007/2015 validation（4895/4924合格观测）；2016未来时间外推测试候选、2008历史未见年度测试候选、2009后备。2005及2006-01排除训练和调参；2008/2009/2016不读取通量或统计。原始候选数不是最终合格样本。Stage5a 抽查69次通过基础网格检查，23开发月预期NPY缺失，不能当作原始CDF不存在。
 
 ## 5b.1 实施
 
@@ -322,7 +321,7 @@ B1-B0 RMSE差2007 +.0005517942、描述性acquisition bootstrap95% [-.0010544783
 
 ### Stage7四组同初始化损失消融
 
-新增 [scripts/stage7_loss_ablation.py](scripts/stage7_loss_ablation.py) commit 6e059a638ec08c3d8b3d888e401358077cd5496a，blob b12e8fbbc15ba4f35f1949a4647d53d3150135b4，GitHub全文读回一致。认证6a.3/6b.2报告SHA、A2 best SHA与原模块/两个数据manifest及逐样本NPZ SHA。训练29145、验证2007 4895/2015 4924；旧两年各288全观测选择集ID完全一致，同时重评6b.2两年各288配对参考子集（不参与选优或校准）。在训练前复现冻结A2两种子集RMSE容差5e-5；不读取任何先验或太阳风输入，不修改V1和之前权重。
+新增 [scripts/stage7_loss_ablation.py](scripts/stage7_loss_ablation.py) 初始commit 6e059a638ec08c3d8b3d888e401358077cd5496a，最终commit 462d7b87b05bc1defdc46c070495446533028f51，blob 2986dbce88681e1f6596550594f24303f4bc0af9，GitHub全文读回一致。认证6a.3/6b.2报告SHA、A2 best SHA与原模块/两个数据manifest及逐样本NPZ SHA。训练29145、验证2007 4895/2015 4924；旧两年各288全观测选择集ID完全一致，同时重评6b.2两年各288配对参考子集（不参与选优或校准）。在训练前复现冻结A2两种子集RMSE容差5e-5；不读取任何先验或太阳风输入，不修改V1和之前权重。
 
 四组均从同一A2 best权重随机性seed20261212、新AdamW初始化；C0仅log-MSE，C1加物理Huber，C2加观测支持的有符号相邻差分Huber，C3同时加两项。架构仍1948865参数、5通道、softplus+expm1，F0=1 erg cm^-2 s^-1，不设物理通量上限；两Huber delta=1（在F/F0无量纲量上）。Q-only per-acquisition log MSE/physical Huber；边集合两端均属于S=K|Q且至少一端Q，MLAT不环绕、MLT周期相邻，预测图先硬保留K真值，未测位置不作监督，无有效边时该样本边损失为0。以相邻差分误差而非TV/锐化为目标，边并非距离归一化的物理梯度。评估继续沿用原within-Q edge MAE/ratio（训练边额外含K-Q边界，区别明确）。
 
@@ -330,7 +329,7 @@ B1-B0 RMSE差2007 +.0005517942、描述性acquisition bootstrap95% [-.0010544783
 
 统一batch16、20 full epochs、AdamW lr5e-5 wd1e-4、cosine eta_min1e-6、FP32、grad clip1、动态Mask epoch108+index、相同抽样排列；不各自早停。每组36440 updates/582900 presentations，四组合计145760/2331600。C0也是继续训练控制，不以冻结A2替代；参数不是全局最优。主选择仍最小两年等权物理RMSE，另保留每年度RMSE不超过冻结A2对应值1%时，strong RMSE、peak absolute error、edge MAE各自除以同年冻结A2值后取等权平均最小的候选（epoch1+）。1%是工程筛选门槛非统计非劣界值；峰值/差分比和bias继续报告但不单独选优。若无合格候选报告null，若结构与主选同一epoch只评一次。双固定开发子集、全部9819验证均重评冻结A2、各组主选与不同结构候选；选择集额外重评零值/普通插值。保存对C0及A2的配对RMSE差及描述性acquisition bootstrap、逐宽指标、逐扇区JSONL，开发验证不是独立测试。结果优先看高通量RMSE、峰值绝对误差、edge MAE与偏差是否改善，而非仅ratio升高。根据结果选择确定性基础后再Stage8/9。
 
-每组每epoch原子保存模型、optimizer/scheduler、主及结构候选、历史、固定标定权重，Linux flock排他；同配置--resume，已完成组从状态加载、不重复训练，重算中断未保存的epoch。恢复不保证NPU逐位一致。当前已在本地CPU独立执行与新脚本同定义的核心loss函数测试（Huber数值、跨MLT seam、未测区和非Q输出扰动不影响loss、Q-only梯度、空边集、完美预测）；通过。尚未执行完整GitHub脚本自测/NPU smoke，不能称整套训练已测试通过。完整自测复用前序模型/抽样/恢复测试，smoke 8 train +每年8 val、各组1 epoch，独立目录。运行：
+每组每epoch原子保存模型、optimizer/scheduler、主及结构候选、历史、固定标定权重，Linux flock排他；同配置--resume，已完成组从状态加载、不重复训练，重算中断未保存的epoch。恢复不保证NPU逐位一致；配置不匹配在覆盖已有报告前停止，保留固定calibration；smoke可因小样本无有效结构指标而跳过次选，正式训练仍严格检查。当前已在本地CPU独立执行与新脚本同定义的核心loss函数测试（Huber数值、跨MLT seam、未测区和非Q输出扰动不影响loss、Q-only梯度、空边集、完美预测）；通过。尚未执行完整GitHub脚本自测/NPU smoke，不能称整套训练已测试通过。完整自测复用前序模型/抽样/恢复测试，smoke 8 train +每年8 val、各组1 epoch，独立目录。运行：
 
 ```bash
 cd /home/docker/code/Aurora_DDPM_total

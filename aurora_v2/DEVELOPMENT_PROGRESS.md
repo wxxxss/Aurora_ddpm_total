@@ -18,7 +18,7 @@
 | 8 | 同配对FiLM条件及常数控制 | 两组完成，微弱收益，暂不强制输入 |
 | 9.1–9.2 | 显式查询掩码真实域残差扩散训练与采样 | 30轮完成，CRPS和高值改善，点RMSE及覆盖不足 |
 | 9.3 | 概率校准、采样敏感性、独立点产品 | 完成，冻结10步64成员与校准参数 |
-| 10 | 冻结2016部分年度及2008历史未见年评价 | 首次QC中断，修正缺月协议；待重新运行 |
+| 10 | 冻结2016部分年度及2008历史未见年评价 | 2016已完成；2008单文件HDF异常，修复后仅续跑2008 |
 
 当前冻结时间划分：2006-02–12、2010–14 train（29145合格观测）；2007/2015 validation（4895/4924合格观测）；2016未来时间外推测试候选、2008历史未见年度测试候选、2009后备。2005及2006-01排除训练和调参；2008/2009/2016不读取通量或统计。原始候选数不是最终合格样本。Stage5a 抽查69次通过基础网格检查，23开发月预期NPY缺失，不能当作原始CDF不存在。
 
@@ -509,3 +509,37 @@ mkdir -p logs
 nohup python -u -B aurora_v2/scripts/stage10_frozen_test.py --run-test --device npu:0 > logs/stage10_frozen_test_v2.log 2>&1 < /dev/null &
 ```
 自测及Smoke通过后才正式运行。返回 stage10_frozen_test_v2/stage10_summary.json；Smoke失败返回stage10_smoke_v2同名报告；保留首次 stage10_frozen_test/stage10_summary.json 供SHA验证，不删除/修改。
+
+
+## Stage 10部分验收：2016成功、2008读取异常及续跑协议（2026-12-15）
+
+第二次报告 stage10_summary.json 523986 bytes，SHA256 9b31410fd55cdec898a2f1a475d57e4ffc72e153296741ffbb7401ba31cf399d，原脚本SHA256 3afddf6b0d532c926301792af25ac4e8c7abbe50c8abd475b644035b90af8deb。status blocked，但results包含完整2016；reserved_years_opened=[2016,2008]，2009仍未打开，无训练/校准重拟合，冻结指纹及参数不变。2016原3187候选、3163三宽合格，1–8月各24次、192次/576扇区，9–12月目录为空。2016实际评价用时389.859s（仅本次设备/配置），8个固定示例，结果不重复推理。
+
+| 2016年1–8月 | RMSE | CRPS |
+|---|---:|---:|
+| zero | .999187 | — |
+| periodic interpolation | .863905 | — |
+| frozen C1 | .669060 | .284872 |
+| raw Stage9 20/16 | .676805 | .207847 |
+| iid 10/64对应集合 | .681252 | .239019 |
+| calibrated iid | .675619 | .234474 |
+| V2-Point / raw diffusion 10/64 | .663199 | .201660 |
+| V2-Probability / calibrated diffusion mean | .666180 | .202794 |
+
+V2-Point vs C1 RMSE降低.876%，vs interpolation降低23.232%；1/2/4h C1 .598550/.662757/.745872→V2 .596586/.656984/.736027。配对delta -.005860989，92/192 wins，acquisition bootstrap95%[-.012120477,-.001481803]，month bootstrap[-.011434690,-.001801491]（8块）；vs interpolation delta-.200706203，188/192 wins，acquisition CI[-.233321666,-.170999713]、month CI[-.241404188,-.158491001]。C1→V2-Point strong RMSE1.925416→1.866367、peak AE3.509303→3.343825、edge MAE .288638→.295032、bias -.066400→-.045710、MAE .284872→.286300。不能宣称所有点指标或结构位置全面改善。
+
+固定校准扩散CRPS相对C1降低28.812%、校准iid降低13.511%，两者均192/192 acquisition wins；vs calibrated iid delta-.031680101，acquisition CI[-.034158616,-.029368292]、month CI[-.034479780,-.029018226]，vs C1 delta-.082078085、month CI[-.092569855,-.069996014]。raw/calibrated diffusion fair CRPS .199361/.200574，校准后CRPS较raw增加.562%。coverage50 .465217→.770977、80 .688366→.849761、95 .852935→.905794；width80 .600152→.579807、strong coverage80 .441084→.430004；zero Brier .396979→.116712，pred zero .261221→.681964 vs obs .739113；variogram raw/calibrated .102013/.101893 vs C1 .144307/calibrated iid .148304。独立时间外推支持概率评分收益，但非充分校准或全球自然缺测图验证；时间相关、单seed、8月分块限制保留。不得据2016再挑参数。
+
+2008目录5049记录，跨月排除10、身份冲突44、eligible4995；1–9月处理3743，1–8月已选192但尚无2008模型评价。9月395候选、380三宽合格、382 prepared、11 no eligible mask、1 no electron support、1 processing error：NetCDF HDF errno -101，单条读取失败（.253%该月候选），并非已知schema或模型推理异常；尚不能断言文件永久损坏。10–12月尚未QC。原严格程序遇任何读取异常阻塞，此次按数据可读性预先修正续跑规则，保留原报告。2016、2008通量访问史如实记录；2009仍冻结。
+
+修正 [scripts/stage10_frozen_test.py](scripts/stage10_frozen_test.py) commit a80a705af699a8fc02b116a0610515a0187323ce，blob 57f007c7d7de3e13c750707785ae3164bcc5599b，全文读回一致。认证两次失败报告、所有原权重和helper/冻结QC源；只对qc.read_qc产生的OSError errno=-101且消息含NetCDF: HDF error重试一次，恢复则正常原QC，持续失败则整acquisition排除，记录case/文件名/源SHA/两次错误；单月排除率不得超过1%（新增保守完整性阈值，非统计保证），其它错误照常阻塞、仍要求每月24三宽合格及2008完整12月。处理规则对2008全部月份一致，不读取预测误差决定排除，不改模型/几何/QC标准，不改原数据。核对2008目录及此前已处理月份候选数与v2报告一致；预期288次/864扇区，实际待运行。若再出现其它异常或超过预算先报告，不能自动放宽。先从v2报告与旧2016/per_sector.jsonl逐方法核对192×3目标ID并重算aggregate完全一致，复制原JSONL和8示例NPZ至新目录，SHA核对；不读取2016原始EDR或重复推理，保留2016结果原值。新报告明确继承来源、opened_in_this_run=[2008]、累计已访问[2016,2008]、2009仍未打开。开发Smoke不重新打开测试原始数据；测试全流程与旧artifact存在性/重算仍待服务器验证。本地仅用隔离的同定义Python辅助函数实际测试正常/重试成功/持续失败/非匹配错误传播/1%门槛通过，不代表完整脚本或NPU执行通过。
+
+运行：
+```bash
+cd /home/docker/code/Aurora_DDPM_total
+git pull --ff-only origin main
+python -B aurora_v2/scripts/stage10_frozen_test.py --self-test && python -B aurora_v2/scripts/stage10_frozen_test.py --smoke --device npu:0
+mkdir -p logs
+nohup python -u -B aurora_v2/scripts/stage10_frozen_test.py --run-test --device npu:0 > logs/stage10_frozen_test_v3.log 2>&1 < /dev/null &
+```
+保留stage10_frozen_test及stage10_frozen_test_v2（报告、2016逐扇区及示例）。新结果stage10_frozen_test_v3/stage10_summary.json；Smoke失败stage10_smoke_v3同名报告，不启动正式续跑。最终两年结果预期480观测/1440扇区；只有完整2008完成才全阶段验收。

@@ -23,6 +23,9 @@ FROZEN={"steps":10,"draws":64,"diffusion_calibration":[0.,1.,-.05],
         "iid_calibration":[0.,1.,.05],"point_lambda":1.}
 YEARS=(2016,2008)
 PER_MONTH=24
+BLOCKED_SHA="fa317164c91df9502787b30439a2d300476853a21053ed1401e3fdb0046c1379"
+EXPECTED_2016=[399,385,420,408,417,416,431,311,0,0,0,0]
+EXPECTED_2016_QUALIFIED=[396,380,413,404,417,413,430,310,0,0,0,0]
 PREP_BLOBS={
  "aurora_v2/scripts/stage5b_full.py":"f969b9892b5d3fcd551278e15423fbc3f4ec60e4",
  "aurora_v2/scripts/stage6a_expand_data.py":"e8e30986f0b928781c1e2f9df7c199aa1ba9bb3c",
@@ -34,8 +37,12 @@ def git_blob(path):
     data=path.read_bytes()
     return hashlib.sha1(("blob %d\0"%len(data)).encode()+data).hexdigest()
 
-def select_month(items,n=PER_MONTH):
-    p.require(len(items)>=n,"Too few all-three-mask acquisitions in month")
+def select_month(items,n=PER_MONTH,raw_count=None):
+    # Skip only a month with no catalog acquisitions, not a QC failure.
+    if raw_count==0:
+        p.require(not items,"Inconsistent empty month")
+        return []
+    p.require(len(items)>=n,"Too few all-three-mask acquisitions in populated month")
     return [items[int((i+.5)*len(items)/n)] for i in range(n)]
 
 def prepare_year(root,year,report,dest):
@@ -47,7 +54,13 @@ def prepare_year(root,year,report,dest):
     eligible=[r for r in records if r["start"].year==r["end"].year==year and r["start"].month==r["end"].month]
     clean,collisions=expand.partition(eligible,case_name)
     p.require(len({case_name(r) for r in clean})==len(clean) and len({str(r["path"].resolve()) for r in clean})==len(clean),"Catalog identity")
-    rec={"catalog":cat,"month_boundary_excluded":len(records)-len(eligible),
+    raw_counts=Counter(r["start"].month for r in records)
+    clean_counts=Counter(r["start"].month for r in clean)
+    if year==2016:
+        p.require(cat["nc_paths"]==3205 and len(eligible)==3199 and len(collisions)==12 and
+                  [clean_counts[m] for m in range(1,13)]==EXPECTED_2016 and
+                  all(raw_counts[m]==0 for m in range(9,13)),"2016 inventory differs from blocked attempt")
+    rec={"catalog":cat,"catalog_month_counts":{f"{year}-{m:02d}":raw_counts[m] for m in range(1,13)},"month_boundary_excluded":len(records)-len(eligible),
          "identity_collision_rows":len(collisions),"eligible_unique":len(clean),"months":[]}
     report["corpus"][str(year)]=rec
     selected=[];lineage=[]
@@ -84,7 +97,10 @@ def prepare_year(root,year,report,dest):
         rec["months"].append(mr);p.write_json(dest,report)
         # Product/schema exceptions are not silently accepted as sample exclusions.
         p.require(not errors,"Frozen QC processing errors in "+month)
-        chosen=select_month(candidates)
+        if year==2016:p.require(len(candidates)==EXPECTED_2016_QUALIFIED[m-1],"2016 qualified count changed")
+        chosen=select_month(candidates,raw_count=raw_counts[m])
+        mr["selection_status"]="selected" if chosen else "no_catalog_acquisitions"
+        mr["catalog_acquisitions"]=raw_counts[m]
         for item,r,centers in chosen:
             selected.append(item)
             lineage.append({"case":item[0]["case"],"month":month,"start":r["start"].isoformat(),
@@ -93,7 +109,13 @@ def prepare_year(root,year,report,dest):
                 "centers_h":np.asarray(centers).tolist(),"support_pixels":int(item[2].sum())})
         mr["selected"]=len(chosen)
         p.write_json(dest,report);print("Test corpus",month,dict(counts),flush=True)
-    p.require(len(selected)==288 and len({x[0]["case"] for x in selected})==288,"Test count")
+    populated=[m["month"] for m in rec["months"] if m["selected"]>0]
+    missing=[m["month"] for m in rec["months"] if m["selected"]==0]
+    expected=PER_MONTH*len(populated)
+    p.require(expected>0 and len(selected)==len({x[0]["case"] for x in selected})==expected,"Test count")
+    if year==2016:p.require(expected==192,"2016 fixed partial-year count")
+    rec["evaluated_months"]=populated;rec["missing_catalog_months"]=missing
+    rec["full_calendar_year"]=len(populated)==12
     rec["selection"]=lineage
     rec["counts"]=dict(sum((Counter(m["counts"]) for m in rec["months"]),Counter()))
     rec["selected_acquisitions"]=len(selected);rec["selected_sectors"]=3*len(selected)
@@ -115,7 +137,7 @@ def block_delta(rows,refs,kind,key,months):
     ci=np.quantile(a[rng.integers(0,len(a),(5000,len(a)))].mean(1),[.025,.975])
     return {"month_means":{k:float(np.mean(v)) for k,v in blocks.items()},
         "equal_month_mean":float(a.mean()),"descriptive_month_bootstrap_95pct":ci.tolist(),
-        "months":len(a),"note":"Calendar-month block sensitivity, only 12 blocks/year; not storm-independent inference."}
+        "months":len(a),"note":"Calendar-month block sensitivity over actually evaluated months; few blocks, not storm-independent inference."}
 
 def evaluate_year(model,base,items,device,a,scale,smoke,out,year):
     rows=defaultdict(list);start=time.perf_counter()
@@ -168,6 +190,11 @@ def evaluate_year(model,base,items,device,a,scale,smoke,out,year):
 def self_test():
     cal.self_test();qc.self_test()
     assert select_month(list(range(48)))==list(range(1,48,2))
+    assert select_month([],raw_count=0)==[]
+    try:select_month([],raw_count=10)
+    except ValueError:pass
+    else:raise AssertionError("Populated month with failed QC was silently omitted")
+    assert sum(EXPECTED_2016)==3187 and sum(EXPECTED_2016_QUALIFIED)==3163
     assert YEARS==(2016,2008) and 2009 not in YEARS
     for rel,sha in PREP_BLOBS.items():assert git_blob(p.ROOT/rel)==sha
     print("Stage10 CPU selection, frozen source and upstream tests PASS")
@@ -182,24 +209,30 @@ def main():
     ap.add_argument("--stage7-result",type=Path,default=p.OUT/"stage7_loss_train/stage7_loss_summary.json")
     ap.add_argument("--stage9-result",type=Path,default=p.OUT/"stage9_diffusion_train/stage9_diffusion_summary.json")
     ap.add_argument("--cal-result",type=Path,default=p.OUT/"stage9_calibrate/stage9_calibrate_summary.json")
+    ap.add_argument("--blocked-result",type=Path,default=p.OUT/"stage10_frozen_test/stage10_summary.json")
     ap.add_argument("--output-root",type=Path)
     args=ap.parse_args()
     if args.self_test:self_test();return
-    out=(args.output_root or p.OUT/("stage10_smoke" if args.smoke else "stage10_frozen_test")).resolve()
+    out=(args.output_root or p.OUT/("stage10_smoke_v2" if args.smoke else "stage10_frozen_test_v2")).resolve()
     roots=[p.ROOT,args.edr_root.resolve(),args.data_root.resolve(),args.expanded_root.resolve(),
-           args.stage7_result.parent.resolve(),args.stage9_result.parent.resolve(),args.cal_result.parent.resolve()]
+           args.stage7_result.parent.resolve(),args.stage9_result.parent.resolve(),args.cal_result.parent.resolve(),args.blocked_result.parent.resolve()]
     p.require(all(out!=r and r not in out.parents and out not in r.parents for r in roots),"Independent output required")
     out.mkdir(parents=True,exist_ok=False);dest=out/"stage10_summary.json"
     report={"stage":"10","status":"running","errors":[],"smoke":args.smoke,"training_performed":False,"calibration_refit":False,
         "script_sha256":p.sha(Path(__file__)),"calibration_report_sha256":CAL_SHA,"frozen":FROZEN,
-        "reserved_years_opened":[],"reserve_2009_opened":False,"corpus":{},"results":{},
-        "policy":{"year_order":list(YEARS),"2016":"later temporal holdout","2008":"historical unseen-year holdout",
-                  "selection":"all original QC, quarantine case-name collisions, same-month acquisitions, all three geometric masks, 24/month time ordinal",
+        "reserved_years_opened":[],"previous_attempt_opened":[2016],"previous_blocked_report_sha256":BLOCKED_SHA,"reserve_2009_opened":False,"corpus":{},"results":{},
+        "policy":{"year_order":list(YEARS),"2016":"later temporal holdout, available January-August only","2008":"historical unseen-year holdout",
+                  "selection":"all original QC, quarantine case-name collisions, same-month acquisitions, all three geometric masks, 24 per populated catalog month time ordinal; skip only absent catalog months; retain strict QC and quota",
                   "scope":"observed-support 1/2/4h artificial queries only; no global map validation",
                   "point":"raw diffusion ensemble mean","probability":"fixed transformed diffusion; raw and calibrated controls retained",
                   "no_selection_on_test":True,"primary_comparisons":["point RMSE vs C1 and interpolation","calibrated empirical CRPS vs calibrated iid and C1"],
                   "interpretation":"report each year separately; descriptive acquisition and month block intervals; no re-tuning on heldout years"}}
     try:
+        p.require(p.sha(args.blocked_result)==BLOCKED_SHA,"Original blocked report fingerprint differs")
+        previous=json.loads(args.blocked_result.read_text())
+        p.require(previous["status"]=="blocked" and previous["reserved_years_opened"]==[2016] and not previous["results"]
+                  and previous["frozen"]==FROZEN and previous["training_performed"] is False and previous["calibration_refit"] is False
+                  and previous["errors"]==["ValueError: Too few all-three-mask acquisitions in month"],"Previous attempt gate")
         ckpt=args.stage9_result.parent/"best.pth";base_ckpt=args.stage7_result.parent/"C1/best_structure.pth"
         p.require(p.sha(args.cal_result)==CAL_SHA and p.sha(args.stage9_result)==cal.REPORT_SHA and
                   p.sha(ckpt)==cal.BEST_SHA and p.sha(args.stage7_result)==d.S7_SHA and p.sha(base_ckpt)==d.BASE_CKPT,"Frozen fingerprints differ")

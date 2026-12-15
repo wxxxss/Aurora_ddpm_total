@@ -18,7 +18,7 @@
 | 8 | 同配对FiLM条件及常数控制 | 两组完成，微弱收益，暂不强制输入 |
 | 9.1–9.2 | 显式查询掩码真实域残差扩散训练与采样 | 30轮完成，CRPS和高值改善，点RMSE及覆盖不足 |
 | 9.3 | 概率校准、采样敏感性、独立点产品 | 完成，冻结10步64成员与校准参数 |
-| 10 | 冻结模型后2016时间外推、2008历史未见年、2009后备 | 代码已提交，待自测/开发Smoke/正式测试 |
+| 10 | 冻结2016部分年度及2008历史未见年评价 | 首次QC中断，修正缺月协议；待重新运行 |
 
 当前冻结时间划分：2006-02–12、2010–14 train（29145合格观测）；2007/2015 validation（4895/4924合格观测）；2016未来时间外推测试候选、2008历史未见年度测试候选、2009后备。2005及2006-01排除训练和调参；2008/2009/2016不读取通量或统计。原始候选数不是最终合格样本。Stage5a 抽查69次通过基础网格检查，23开发月预期NPY缺失，不能当作原始CDF不存在。
 
@@ -493,3 +493,19 @@ mkdir -p logs
 nohup python -u -B aurora_v2/scripts/stage10_frozen_test.py --run-test --device npu:0 > logs/stage10_frozen_test.log 2>&1 < /dev/null &
 ```
 仅在自测和开发Smoke通过后执行--run-test。返回 stage10_frozen_test/stage10_summary.json；smoke失败回stage10_smoke同名报告，不开启测试年。正常status=frozen_test_complete，reserved_years_opened=[2016,2008]，reserve_2009_opened=false。
+
+
+## Stage 10中断验收及可用月份协议修正（2026-12-15）
+
+首次正式测试报告 stage10_summary.json 10997 bytes，SHA256 fa317164c91df9502787b30439a2d300476853a21053ed1401e3fdb0046c1379，status blocked，唯一异常 ValueError: Too few all-three-mask acquisitions in month。2016已读取QC通量，2008/2009未开启，results={}、training_performed=false、calibration_refit=false；不是模型误差或NPU训练异常。2016目录3205文件、无exact duplicate或无效名，跨月排除6，身份冲突排除12，剩3187；2016年1–8月处理数399/385/420/408/417/416/431/311，合计3187，三宽合格396/380/413/404/417/413/430/310，合计3163；无processing_error，各月已选择24，共192，9月无记录导致原硬性12月选样阻塞。全部候选已耗尽，9–12月缺可用目录观测。不能称2016完整年度或未访问盲测；此次仅QC统计已访问、未生成预测，冻结模型与参数均不调整。保留原失败报告和原输出。
+
+修正 [scripts/stage10_frozen_test.py](scripts/stage10_frozen_test.py) commit 9b9ab0571d1f4e3e975d8b577dbe9a973f21a010、blob 1f54d4d8e0a6960da429fa63cab1cb3bc25d5b30。先验证原失败报告SHA、空results、已开启2016、无训练/校准变更；2016目录及逐月候选/合格数量与首次一致才继续。仅无catalog acquisition月份可跳过，存在记录但QC/几何合格不足24仍阻塞，不放宽产品/观测QC，不按通量或预测误差挑选月份或样本。记录各月目录数、selected或no_catalog_acquisitions、实际覆盖月份和full_calendar_year；2016固定1–8月192次/576扇区，2008按同规则，若12月均有足够观测则288次/864扇区；总预计480次/1440扇区，不预认定2008数量。月份bootstrap实际8或12块，保留描述性解释。原模型权重、10步64成员、校准(0,1,-.05)、iid(0,1,.05)、点lambda=1、三种遮挡、全部评价方法、种子均不变。2016初次QC访问史永久写入previous_attempt_opened，独立于开发但非未查看原始数据；2009仍保留。新输出 stage10_smoke_v2 和 stage10_frozen_test_v2，不覆盖旧结果。已提交源码并全文读回，新脚本服务器自测与Smoke尚未执行。仅修复可用月份协议，无新预测结果。
+
+```bash
+cd /home/docker/code/Aurora_DDPM_total
+git pull --ff-only origin main
+python -B aurora_v2/scripts/stage10_frozen_test.py --self-test && python -B aurora_v2/scripts/stage10_frozen_test.py --smoke --device npu:0
+mkdir -p logs
+nohup python -u -B aurora_v2/scripts/stage10_frozen_test.py --run-test --device npu:0 > logs/stage10_frozen_test_v2.log 2>&1 < /dev/null &
+```
+自测及Smoke通过后才正式运行。返回 stage10_frozen_test_v2/stage10_summary.json；Smoke失败返回stage10_smoke_v2同名报告；保留首次 stage10_frozen_test/stage10_summary.json 供SHA验证，不删除/修改。

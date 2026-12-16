@@ -23,6 +23,7 @@ ckpt/
 *.npz
 *.json
 *.txt
+*.csv
 
 # Editors and OS
 .vscode/

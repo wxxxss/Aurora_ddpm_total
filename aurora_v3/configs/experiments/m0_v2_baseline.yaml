@@ -1,0 +1,7 @@
+extends: ../base.yaml
+experiment: {name: m0_v2_baseline}
+data:
+  features: [flux, known, lat, sin, cos]
+  masking: {kind: v2, widths: [1, 2, 4], weights: [1, 1, 1]}
+model: {block: v2}
+loss: {physical_flux: 0.0, edge: 0.0}

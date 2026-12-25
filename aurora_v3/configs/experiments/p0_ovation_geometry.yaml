@@ -1,0 +1,7 @@
+extends: ../base.yaml
+experiment: {name: p0_ovation_geometry, stage: geometry}
+model: {geometry: known, fusion: gated_fusion}
+data:
+  masking: {widths: [1, 2, 4, 6, 8, 12], weights: [1, 1, 1, 1, 1, 1]}
+loss: {profile: 1.0, center: 0.1, width: 0.1, trend: 0.1, log_flux: 0.0, physical_flux: 0.0, edge: 0.0}
+validation: {metric: loss}

@@ -1,0 +1,4 @@
+extends: ../base.yaml
+experiment: {name: m5_diffusion, stage: diffusion}
+checkpoint: {base_config: m2_structure.yaml, base: '${AURORA_BASE}', freeze: [base]}
+loss: {log_flux: 0.0, physical_flux: 0.0, edge: 0.0, diffusion: 1.0}

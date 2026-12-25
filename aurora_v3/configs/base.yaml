@@ -1,0 +1,70 @@
+experiment: {name: m1_observation, stage: reconstruction, seed: 20261224}
+data:
+  corpus: ${AURORA_CORPUS}
+  omni: ${AURORA_OMNI}
+  ovation: ${AURORA_OVATION}
+  train_years: [2006, 2010, 2011, 2012, 2013, 2014]
+  validation_years: [2007, 2015]
+  features: [flux, known, lat, sin, cos, distance, coverage]
+  masking:
+    kind: full
+    widths: [1, 2, 4, 6, 8, 12, irregular, orbit, multi]
+    weights: [0.10, 0.10, 0.15, 0.20, 0.20, 0.15, 0.04, 0.03, 0.03]
+    center: -1
+    minimum: 20
+  threshold: 0.2
+model:
+  channels: [32, 64, 128, 256]
+  block: residual
+  geometry: none
+  geometry_features: [profile, center, width, offset, trend, valid]
+  fusion: observation_only
+  attention: none
+  context: false
+  heads: single
+  exceedance: false
+activity:
+  mode: none
+  fields: [AL, AU, Bz, Pdyn, SYM-H]
+  points: 36
+  minutes: 5
+  dropout: 0.1
+loss:
+  log_flux: 1.0
+  physical_flux: 0.1
+  physical_kind: huber
+  edge: 0.1
+  occurrence: 0.0
+  positive: 0.0
+  exceedance: 0.0
+  profile: 0.0
+  center: 0.0
+  width: 0.0
+  trend: 0.0
+  regional: 0.0
+  diffusion: 0.0
+  high_weight: 1.0
+  distance_balance: false
+diffusion: {steps: 200, sampling_steps: 10, validation_draws: 16, inference_draws: 32, scale: 0.0}
+training:
+  epochs: 40
+  batch_size: 8
+  learning_rate: 0.0003
+  geometry_lr_factor: 0.25
+  weight_decay: 0.0001
+  clip: 1.0
+  accumulation: 1
+  amp: false
+  workers: 0
+  patience: 10
+  scheduler: cosine
+  calibration_batches: 8
+  balance_losses: false
+checkpoint:
+  pretrained: ''
+  geometry: ''
+  freeze: []
+  base: ''
+  base_config: ''
+validation: {metric: rmse, interval: 1}
+runtime: {device: auto, output: '${AURORA_RUNS}'}

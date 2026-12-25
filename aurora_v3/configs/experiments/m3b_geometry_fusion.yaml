@@ -1,0 +1,3 @@
+extends: m2_structure.yaml
+experiment: {name: m3b_geometry_fusion}
+model: {geometry: matched, fusion: gated_fusion}

@@ -1,0 +1,4 @@
+extends: m2_structure.yaml
+experiment: {name: m3a_geometry_transfer}
+model: {geometry: known, fusion: gated_fusion}
+checkpoint: {geometry: '${AURORA_P0}', freeze: [geometry]}

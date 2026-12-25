@@ -1,0 +1,18 @@
+omni: ${AURORA_OMNI}
+corpus: ${AURORA_CORPUS}
+output: ${AURORA_OVATION}
+mode: continuous
+driver: instantaneous
+components: [diff, mono]
+start: '2012-02-01T00:00:00Z'
+stop: '2012-03-01T00:00:00Z'
+minutes: 5
+chunk: 256
+smoke_anchors: ['2012-02-29T23:55','2012-03-01T00:00','2012-06-21T12:00','2012-09-22T06:00','2012-12-21T18:00','2011-12-31T23:55']
+smoke_acquisition_year: 2006
+retries: 1
+history_weights: [1, 2, 3, 4]  # Research option only, oldest to newest at 5 min
+negative_tolerance: 1.0e-8
+max_integral_change: 0.02
+coefficient_sha256: 0a4e913e6bb375a0a49babbc2d322f114f7d045174aebd401a8cc3ec0e01cc7a
+implementation_sha256: dd9e63af4b4056d8960f12ec1de55b15e60e3f89bf5f1109831d183b898aaa43

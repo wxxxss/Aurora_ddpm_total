@@ -1,0 +1,4 @@
+extends: ../base.yaml
+experiment: {name: m2_structure}
+model: {context: true, attention: cross, heads: positive, exceedance: true}
+loss: {occurrence: 0.2, positive: 0.1, exceedance: 0.1, profile: 0.1, center: 0.05, trend: 0.05, width: 0.05, regional: 0.1}

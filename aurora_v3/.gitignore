@@ -1,0 +1,7 @@
+*.local.yaml
+*.pt
+*.pth
+*.npz
+*.jsonl
+runs/
+__pycache__/

@@ -1,0 +1,72 @@
+{
+  "notice": "Oracle diagnostic using held-out truth. Not an operational prediction.",
+  "cohorts": {
+    "polar": 30,
+    "ssusi": 30,
+    "high": 13,
+    "control": 13,
+    "cross": 12,
+    "night05": 24
+  },
+  "seeds": [
+    8711,
+    8712,
+    8713,
+    8714,
+    8715
+  ],
+  "caps": [
+    0.08333333333333333,
+    12
+  ],
+  "log_safety": 48,
+  "profile_floor": 0.00001,
+  "min_points": 8,
+  "peak": {
+    "contiguous": 16,
+    "smoothing_sigma_rows": 1,
+    "prominence": [
+      0.15,
+      0.25,
+      0.35
+    ],
+    "primary": 0.25,
+    "spacing_rows": 4,
+    "minimum_peak": 0.2
+  },
+  "top": [
+    0.05,
+    0.1
+  ],
+  "thresholds": [
+    1,
+    2,
+    5,
+    10
+  ],
+  "shift_degrees": [
+    -5,
+    5,
+    0.25
+  ],
+  "crossfit": {
+    "block_rows": 4,
+    "folds": 3,
+    "min_fit": 8,
+    "min_test": 3
+  },
+  "bootstrap": 10000,
+  "seed": 2178,
+  "case_selection": "Prior Polar and SSUSI examples. In high Kp, select the case nearest the median true held-out peak, ties by time. Profile centred on the observed peak column (plus or minus one grid column).",
+  "primary": "Full main cohorts, per-seed fits, case means then UTC date bootstrap. O2 best-found. Other strata exploratory. O4 and cross-fit compare against refitted, support-matched baselines.",
+  "top_ties": "Fractional inclusion at the boundary for independent uniform tie-breaking. Equal-area precision=recall=Dice. Random K/N.",
+  "units": "erg cm^-2 s^-1",
+  "profile": "Compare normalized profiles only where all sources and seeds have mass >=1e-5, with >=8 common latitude samples. Width and peaks require >=16 contiguous samples without holes. Peak morphology uses normalized Gaussian smoothing and fractional prominence; true maximum >=0.2.",
+  "zero_rule": "Zero norm flagged and left at zero. Positive tiny profiles rescaled before division. E0<=1e-12 excluded from percentage decomposition.",
+  "cross_note": "Alternate four-row latitude blocks modulo three. Refit every method on train support. No learned weights.",
+  "workflow": "Use the existing annual evaluation environment. Set B to the existing intensity-adaptation cache, W to new scratch space. Include repository root, paper_image/code, Updated_Models, Observation_Intensity_Adaptation/code and this code folder on PYTHONPATH. Set OPENBLAS_NUM_THREADS and OMP_NUM_THREADS to 1. Run inputs.py, solve.py, measure_oracle.py, tables.py and plot.py in that order.",
+  "methods": "A observed unconditional DDPM, H conditional DDPM, O direct OVATION. O0 original. O1 global, O2 best-found cyclic log-gain, O3 per column. C bounded, U uncapped. O4 individual shift with column gain. shared uses one shift per case. B, D and X are archived adapters on common support only.",
+  "scope": "full uses all original Q. safe uses >=8 points and no retained observation in the source column. high5 and high10 restrict all methods to columns containing targets. High fits only threshold pixels. same and cv evaluate identical cross-fit supports. thin16 retains 16 evenly spaced actual rows. r0 through r5 are nearest retained-column distances with upper limits 0.5,1,2,3,4,infinity hours. Midpeak 5 to <15, quiet Kp<=3.",
+  "description": "Summary npx and profile counts are totals. Other metrics are case means unless suffixed med, median, pooled or quantile. Gain quantiles pool supported non-zero columns per seed, one value per seed for O1. False5 is fraction among Y<1. Width is weighted SD over a continuous observed segment. Gradient and fine compare mean absolute first and second latitude differences. Time indices use original cache order. Paired deltas are first minus second, wins use smaller absolute bias for signed metrics. Intervals are percentile UTC-date clusters. All subgroup inferences exploratory.",
+  "safety": "O2 gains use the archived interpolation matrix. Log-search guard 48, then 96 and 192 when reached. Min SSE among feasible starts. O3 uses explicit scale normalization. O4 uses nonperiodic linear interpolation and favours the smallest absolute shift on ties."
+}

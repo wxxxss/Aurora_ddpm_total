@@ -1,0 +1,12 @@
+!configs/protocol.json
+!results/decomposition.csv
+results/paired.csv
+!results/primary_comparisons.csv
+!results/cohort_means.csv
+results/summary.csv
+results/case_metrics.csv
+!figures/Figure_*.png
+__pycache__/
+*.pkl
+*.npz
+*.npy

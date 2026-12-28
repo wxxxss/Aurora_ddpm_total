@@ -1,0 +1,12 @@
+!configs/protocol.json
+!results/experiment.json
+!results/summary.csv
+!results/paired.csv
+!results/seeds.csv
+!results/gains.csv
+!figures/Figure_*.png
+*.pt
+*.npz
+*.npy
+*.pkl
+__pycache__/

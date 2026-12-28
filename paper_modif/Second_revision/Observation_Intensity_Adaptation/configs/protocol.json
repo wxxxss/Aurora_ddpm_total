@@ -1,0 +1,72 @@
+{
+  "version": "intensity-v1",
+  "ddpm": {
+    "steps": 120,
+    "j": 10,
+    "r": 3,
+    "sha1997": "e48a96e1823533ca7e5c4d69760a9af5356ae95f866bee5bedf5cb14301f196c",
+    "sha2006": "a9963b7c067f5902977d13ae9dfd0fe74ef8558c8b449af44f25a28005080de2",
+    "seed0": 8711,
+    "batch": 48
+  },
+  "mask": {
+    "seed": 71235,
+    "width": [
+      1,
+      2,
+      4,
+      6,
+      8
+    ],
+    "polar": [
+      0.1,
+      0.15,
+      0.25,
+      0.2,
+      0.3
+    ],
+    "ssusi": [
+      0.25,
+      0.25,
+      0.25,
+      0.15,
+      0.1
+    ],
+    "min_input": 200,
+    "min_target": 100,
+    "orbits_daily": 5
+  },
+  "split": "Protect prior test & illustration dates plus adjacent UTC days, expand disturbed clusters; hold out days 17-22 of each 30-day block with separate buffer days",
+  "seeds": [
+    178,
+    289,
+    390
+  ],
+  "optimizer": "AdamW",
+  "lr": 0.001,
+  "decay": 0.0001,
+  "batch": 64,
+  "epochs": 100,
+  "patience": 10,
+  "clip": 1,
+  "delta": 1,
+  "high": 0.2,
+  "smooth": 0.01,
+  "max_factor": 12,
+  "selection": "Minimum validation case Huber. Choose high weight by mean validation Huber of D across three seeds, apply uniformly. Retain opposite D loss as ablation.",
+  "bootstrap": 10000,
+  "permutations": 30,
+  "primary": [
+    "D-B",
+    "B-A",
+    "D-C",
+    "D-E"
+  ],
+  "metrics": [
+    "rmse",
+    "mae5",
+    "bias5",
+    "peakerr"
+  ],
+  "case_rule": "Use previous masked examples when history valid, else earliest eligible same-instrument case. Strong SSUSI for illustration only."
+}

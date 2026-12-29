@@ -1,0 +1,57 @@
+{
+  "primary": [
+    "center",
+    "w1",
+    "anomaly",
+    "trend"
+  ],
+  "contrasts": [
+    "U-U0",
+    "C-C0",
+    "U-O",
+    "C-O"
+  ],
+  "seeds": [
+    8711,
+    8712,
+    8713,
+    8714,
+    8715
+  ],
+  "bootstrap": 10000,
+  "random_state": 761,
+  "groups": [
+    "polar",
+    "ssusi",
+    "high",
+    "control",
+    "cross",
+    "night05"
+  ],
+  "examples": [
+    "1997-01-10 13:19:38",
+    "2006-11-24 11:06:41",
+    "2006-04-05 13:25:05"
+  ],
+  "methods": "O direct OVATION. U unconditional and C wind conditioned. Suffix 0 disables observations. Suffix s shuffles retained flux within each column, fixed index order, seed 8711 only. Night05 uses U only and scores 21 to 03 within the 20 to 04 gap. No retraining.",
+  "shuffle": "All main cases, random permutation of finite retained latitude values independently within MLT column. Same coverage, flux histogram, MLT totals, wind and noise. Not a different event.",
+  "sampling": [
+    120,
+    10,
+    3
+  ],
+  "workflow": "Set B, W and Z to the existing intensity cache, existing Oracle cache and new private work directory. Put repository, paper_image/code, Updated_Models, Observation_Intensity_Adaptation/code, Oracle_Intensity_Structure/code and this code directory on PYTHONPATH. Use annual Ascend environment, single threaded BLAS. Run validate.py, then intervene.py U and intervene.py C with DEVICE set, then evaluate.py, summarize_obs.py and charts.py.",
+  "model_sha256": {
+    "polarconditional": "c9e3bda82a26f90c5aef44fda72c117a1b029e4829b46418c9c867936759ef99",
+    "polarunconditional": "e48a96e1823533ca7e5c4d69760a9af5356ae95f866bee5bedf5cb14301f196c",
+    "ssusiconditional": "5d4a6f54ba0d1f4ad24582bae86a550ecc67cf16f4fb9ea1e0af5f85b2722e13",
+    "ssusiunconditional": "a9963b7c067f5902977d13ae9dfd0fe74ef8558c8b449af44f25a28005080de2"
+  },
+  "replay": "Seed 8711 max absolute difference zero on both 34-frame prior and observed batches for each model, both 38-frame extension observed batches, and the 25-frame night batch scored on its first 24 cases. Remaining seeds follow the same batch and call order. No observed-value dependence under a zero mask.",
+  "tables": "Aggregate CSVs retain groups with at least ten dates. Full private tables and per-case scores in Z. Distance CSV focuses on main cohorts plus extension edges and cores. Summary total is the sum of per-case counts. Values and CI limits in paired and distance are case means and intervals on absolute gain, respectively. Scopes with minus compare gains on shared cases. Seed sensitivity counts positive mean gains across seeds. LOO removes one date at a time.",
+  "units": "Flux in erg cm^-2 s^-1. Centre, W1, peak, width, position, anomaly and adjacent trend in degrees. MSE components, cross and cost in degrees squared. Trend is adjacent change MAE per 0.5 h. Amplitude is the SD ratio. Correlation is Pearson r. Active_anom restricts demeaned RMSE to bins with observed peak >=0.2. Profile morphology and fractional top-area ties use the existing Oracle definitions.",
+  "support": "Use locked 60 to 80 degree Q, all predictions and seeds jointly valid per profile and half-hour centre. Follow Oracle protocol. Anomalies require >=2 bins. Active sensitivity and Pearson use truth peak >=0.2. Pearson and SD ratio require >=4 and true SD >=0.05 degrees. Pearson also requires all prediction SD >=0.05. No gap bridging.",
+  "geometry": "Gap edge |offset| >=3, core <=1, middle otherwise. Use native column or exact two-column centre for its metric. Distances r0..r5 to any retained column, upper bounds 0.5,1,2,3,4,infinity hours. l0..l5 use retained points within two MLAT grid steps, median distance of scored cells per profile or centre bin. No finite neighbour excluded from distance strata. Use links internal to each stratum.",
+  "stats": "Equal cases after averaging per-seed metrics. UTC date cluster percentile intervals. Positive gain favours first method. Absolute gain in original units. Relative gain uses reference mean. Correlation and signed bias have no relative gain. Secondary results exploratory. field uses mean of five predictions before scoring. O is repeated as a fixed reference.",
+  "adjustment": "All bins contribute to closer, farther, change and squared error identity. Direction, under, over and wrong conditional on both required and actual movements >= one MLAT grid step. Correct direction with discrepancy < one step is near target. Decomposition shares suppressed for total MSE reduction below 1% in magnitude or CI crossing zero."
+}

@@ -1,0 +1,63 @@
+{
+  "seeds": [
+    8711,
+    8712,
+    8713,
+    8714,
+    8715
+  ],
+  "primary": {
+    "polar": "C",
+    "ssusi": "U"
+  },
+  "figures": {
+    "polar": 8,
+    "ssusi": 25,
+    "irregular": 0,
+    "natural": [
+      1,
+      2
+    ],
+    "seed": 8711
+  },
+  "geometry": "North polar azimuthal equidistant projection on R=6371 km. Areas from spherical latitude cell edges. All distances in km. MLT wraps at 24.",
+  "design": "No fitting or search. Parameters fixed across instruments before computing any D predictions. Use cached five-seed M0 and the previous B2 unchanged. Independent-date checks use high, control and cross SSUSI groups. Polar has no additional comparable cached dates. Report leave-one-date-out stability. Irregular masks reuse main observations with outcome-informed crossing selection and are stress tests only.",
+  "ridge": {
+    "threshold": 0.2,
+    "nms_km": 420,
+    "radius": 530,
+    "reach": 600,
+    "max_shift": 210,
+    "min_scale": 0.6,
+    "max_scale": 1.35,
+    "min_anisotropy": 1.35
+  },
+  "evaluation": {
+    "boundary_km": 300,
+    "breaks": [
+      0,
+      150,
+      300,
+      600,
+      10000
+    ],
+    "position_tolerance_km": 150,
+    "angle_tolerance_deg": 30,
+    "width_ratio": [
+      0.5,
+      2
+    ],
+    "min_signal": 0.2
+  },
+  "metrics": "Independent bright boundary contacts spaced by 420 km. One local crossing opportunity per contact. Observed and withheld support must approach within 360 km, allowing for the Polar guard. Candidate contacts with dark truth on the hidden side test false continuation. Hidden-side transverse centres and widths use shared coordinates from truth and local transverse moments. Orientation from local weighted principal axes, modulo 180 degrees. A common measurable set across all methods and five seeds is used for conditional geometry. Recovery includes missed and unevaluable true contacts as failures. Report counts separately. Case means after per-seed evaluation. Day-clustered percentile intervals with 10000 draws, equal cases. Positive gains favour method over reference. No noninferiority margin.",
+  "estimands": {
+    "position": "Absolute difference of flux-area centroids projected onto the true minor axis in a 630 km disk on the hidden side, in km. This is a local ridge proxy, not a traced full arc.",
+    "direction": "Axial principal direction error in degrees within the same support. Support geometry may bias axes in thin footprints.",
+    "spread": "Absolute error of transverse standard deviation in km in the true frame. This is not FWHM.",
+    "recovery": "Percentage of bright crossing contacts meeting all three tolerances. Missed and unresolved true contacts count as failures. Cases without a crossing have no defined rate. This does not count distinct physical arcs.",
+    "distance": "Secondary sensitivity only. Distance to V within 1250 km of contact and 520 km of local axis. Each band uses its own measurable truth frame. The 300 km break is not the radius of the primary disk.",
+    "legacy": "Gradient across the Polar guard is a proxy. RMSE uses the original Q. Core MAE and W1 in degrees. Trend uses paired adjacent half-hour centres or adjacent native columns for irregular masks.",
+    "inference": "No parameter fitting. Intervals are nominal, not multiplicity adjusted. Leave-one-day-out checks do not constitute new Polar data. Each case averages five seeds. Geometry requires a common measurable contact across both models and all methods. Conditional diagnostic subsets require at least one seed with a change and keep all five seeds."
+  },
+  "workflow": "Use annual evaluation environment with single threaded BLAS. Include this code, repository, paper_image/code, Updated_Models, Observation_Intensity_Adaptation/code, Oracle_Intensity_Structure/code, Observation_Boundary_Alignment/code on PYTHONPATH. B, W, Z refer to the previous intensity, Oracle and boundary caches. Use X for separate private storage. Run sources2d.py, apply2d.py, evaluate2d.py, stats2d.py and figures2d.py."
+}

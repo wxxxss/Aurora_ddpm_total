@@ -1,0 +1,43 @@
+{
+  "design": "Frozen across instruments before residual runs. No fitting or tuning. Use the previous two-dimensional study's exact masks, anchors for scoring only, display cases, five seeds and primary models. Keep groups separate. UTC cluster paired bootstrap (10000), leave-one-day-out stability. Irregular masks are crossing-enriched stress tests.",
+  "anchor_depth": 175,
+  "min_lat": 52,
+  "max_lat": 85,
+  "background_radius": 340,
+  "background_scale": 155,
+  "minimum_support": 5,
+  "reach": 750,
+  "parallel": 400,
+  "normal": 100,
+  "gain": 0.65,
+  "zero_weight": 0.18,
+  "impact": 0.1,
+  "width_limits": [
+    60,
+    150
+  ],
+  "bins": [
+    0,
+    150,
+    300,
+    600,
+    1000,
+    21000
+  ],
+  "kernels": "R1 length is the geometric mean of the R2 lengths. Identical circular cutoff, local area weighting and explicit maximum kernel envelope. R2 rotates the long axis along outgoing observed ridges. R2-rotated rotates that axis 90 degrees toward the gap with the same confidence. R3 adapts the transverse scale only for resolved widths. No M3.",
+  "energy": "Signed residual limited by the local observed 90th percentile or generated maximum with floor 1. Bound addition by the local peak, subtraction by 80% of G. Weaken uncertain zeros in all groups. Impact is an absolute change of at least 0.1 in flux units.",
+  "primary_metrics": [
+    "profile",
+    "peak",
+    "position",
+    "direction",
+    "spread",
+    "ratio",
+    "recovery",
+    "false5",
+    "rmse",
+    "core"
+  ],
+  "scoring": "Historical common contact set for geometry. Reassess the intersection across new methods separately. All crossing opportunities count in recovery. Transverse profiles use 100 km area-weighted bins inside the historical 630 km contact disk, centred on truth. Local peak is the largest bin mean. Concentration is the share within 150 km. Strong threshold 5, supplementary thresholds 1 and 10. Positive paired gains mean lower error or greater overlap/recovery. Width ratio is descriptive. Nominal intervals without multiplicity adjustment.",
+  "workflow": "Start with the previous two-dimensional evaluation environment including its code directory, X and the upstream cache variables. Set AR to a distinct writable private directory. Use single-thread BLAS. Run archive.py, propagate.py, score.py, summarize.py and figures_arc.py in that order."
+}

@@ -1,0 +1,70 @@
+{
+  "seeds": [
+    8711,
+    8712,
+    8713,
+    8714,
+    8715
+  ],
+  "sampling": {
+    "steps": 120,
+    "j": 10,
+    "r": 3
+  },
+  "bootstrap": 10000,
+  "illustration_rows": {
+    "natural": [1, 2],
+    "controlled": {"polar": 8, "ssusi": 25}
+  },
+  "support": "Full scores use the original evaluated Q within 60 to 80 MLAT. Boundary bands use the exact original gap edges at half-cell resolution or 200/400 km from V on irregular masks. Irregular core is beyond 600 km. Regular cross-boundary trajectory fits require at least three valid columns on each side and use shared observed latitude rows. Curvature fits all valid columns with physical MLT separations. Sparse Polar guard cases use nearest retained gradients with true angular separation. Those gradients are proxies across the guard, not adjacent gradients. Irregular gradients use actual latitude and MLT neighbours. Width uses Oracle minimum continuous support. Natural continuity is descriptive. Natural comparison charts use original observed dates and seed 8711.",
+  "primary": {
+    "methods": [
+      "M3",
+      "S3"
+    ],
+    "metrics": [
+      "centre05",
+      "slope",
+      "width",
+      "gradient",
+      "rmse",
+      "core"
+    ]
+  },
+  "mask": {
+    "threshold": 1,
+    "overlap_hours": 1,
+    "sensitivity_hours": [
+      0.5,
+      1.5
+    ],
+    "overlap_km": 300,
+    "earth_km": 6371,
+    "keep_fraction": 0.65,
+    "irregular_cases": 12,
+    "irregular_days_min": 10
+  },
+  "alignment": {
+    "min_rows": 16,
+    "min_peak": 0.2,
+    "ridge_sensitivity": [
+      0.1,
+      0.4
+    ],
+    "shift_deg": 3,
+    "scale": [
+      0.5,
+      1.5
+    ],
+    "length_hours": 1.5,
+    "length_km": 600,
+    "max_slope_deg_per_hour": 1,
+    "gain": [
+      0.8,
+      1.25
+    ]
+  },
+  "workflow": "Use the annual Ascend environment. Set B to the existing intensity cache and Z to a new private work directory. Add the repository, paper_image/code, Updated_Models, Observation_Intensity_Adaptation/code, Oracle_Intensity_Structure/code and this experiment code to PYTHONPATH. Create output folders. Run infer_boundary.py U and infer_boundary.py C on separate devices. Then run score_boundary.py, aggregate_boundary.py and plot_boundary.py.",
+  "notes": "Protocol fixed before inference. Main uses locked Q and five seeds. Irregular uses archived coverage from a different UTC day, selected using only geometry and observed signal, and all five seeds. Natural uses fixed original paper cases. Fixed figures use seed 8711. Sensitivity overlap widths use seed 8711 on main. All neighbour distances and RBF anchor weights are periodic in MLT. Pure spatial warps leave peak scale unchanged and revert wherever interpolation would read a retained value. S4 is an exploratory bounded local gain. UTC-date cluster resampling with equal case weights. Full paired statistics remain in private cache. Aggregate publication limited to groups with at least 10 dates, except aggregate natural mask audit across two cases per satellite.",
+  "methods": "O direct OVATION fill. M0 cached DDPM. M1raw historical threshold, M1rest exact restoration, M1uniform shared threshold restored. M2 releases only weak boundary observations. M3 temporarily hides the entire overlap. S1 shift, S2 shift plus width, S3 adds direction, S4 adds local gain. B2 blends toward closest retained observations. O1, O2, O3 apply identical alignment to OVATION. S0 equals M0. Geometric distance uses great circle distance. MAE, RMSE, gradient and bias use physical flux. Width uses flux-weighted latitude SD on continuous support."
+}

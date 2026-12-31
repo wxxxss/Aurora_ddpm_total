@@ -46,7 +46,10 @@ for p in sorted(F.rglob('*.png')):
     pdf=p.with_suffix('.pdf')
     assert pdf.read_bytes().rstrip().endswith(b'%%EOF')
     files.extend([p,pdf])
-assert len(files)==24
+for k in ('polar','ssusi'):
+    for suffix in ('','_outline','_unconditional','_unconditional_outline'):
+        assert F/'result_image'/'reconstruction'/(k+suffix+'.png') in files
+assert len(files)==32
 (dst/'SHA256SUMS.txt').write_text(''.join(digest(p)+'  '+str(p.relative_to(F))+'\n' for p in files))
 print('Verified',len(files),'files')
 with zipfile.ZipFile(C/'details.zip','w',compression=zipfile.ZIP_DEFLATED,compresslevel=1) as z:

@@ -1,0 +1,16 @@
+# Run with the current server version of aurora_v3.scripts.generate_ovation.
+# The exclusive stop includes 2016-12-31 23:55 UTC.
+mode: continuous
+driver: instantaneous
+components: [diff, mono]
+start: '1996-01-01T00:00:00Z'
+stop: '2017-01-01T00:00:00Z'
+generation_years: [1996, 2016]
+minutes: 5
+
+omni: ${AURORA_OMNI}
+output: ${AURORA_OVATION}
+
+# Preserve the existing chunk layout. Worker count can change on resume.
+chunk: 256
+workers: 8

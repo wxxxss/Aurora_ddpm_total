@@ -101,6 +101,16 @@ def allowed(d):
     return d.year in TRAIN + VAL and (d.year, d.month) != (2006, 1)
 
 
+# Years opened by an explicit generator configuration (e.g. historical extension).
+# Empty by default so the modelling split above stays the only readable range.
+GENERATION = frozenset()
+
+
+def allowed_generation(d):
+    """Calendar gate for generator inputs: split years plus explicitly opened years."""
+    return allowed(d) or d.year in GENERATION
+
+
 def catalog(root, years):
     rows = []
     seen = set()
@@ -187,7 +197,7 @@ def month(root, y, m):
     import cdflib
     from aurora_v2.scripts.stage5b_prepare import clean_channel
 
-    require(allowed(datetime(y, m, 1)), "reserved month")
+    require(allowed_generation(datetime(y, m, 1)), "reserved month")
     pattern = f"omni_hro2_5min_{y}{m:02d}01_v*.cdf"
     paths = set(Path(root).glob(pattern)) | set((Path(root) / str(y)).glob(pattern))
     require(len(paths) <= 1, "ambiguous CDF version")
@@ -226,7 +236,7 @@ def drivers(root, ticks, names):
     sources = {}
     for i, t in enumerate(ticks):
         d = datetime.fromtimestamp(int(t), timezone.utc).replace(tzinfo=None)
-        if not allowed(d):
+        if not allowed_generation(d):
             continue
         pos, fields, h = month(root, d.year, d.month)
         sources[d.strftime("%Y-%m")] = h

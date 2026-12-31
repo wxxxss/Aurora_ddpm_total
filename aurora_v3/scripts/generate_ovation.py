@@ -4,14 +4,17 @@ import argparse
 import ast
 import json
 import math
+import multiprocessing as mp
 import os
 import time
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
 import yaml
 
+from .. import io as _io
 from ..io import (
     LAT,
     MLT,
@@ -59,7 +62,7 @@ def config(path):
         and set(c["components"]) <= {"diff", "mono"},
         "unverified components",
     )
-    for k in ["chunk", "minutes", "retries"]:
+    for k in ["chunk", "minutes", "retries", "workers"]:
         require(type(c[k]) is int and c[k] >= int(k != "retries"), k)
     require(
         c["minutes"] % 5 == 0
@@ -72,7 +75,23 @@ def config(path):
         w.ndim == 1 and np.isfinite(w).all() and (w >= 0).all() and w.sum() > 0,
         "weights",
     )
+    g = c["generation_years"]
+    require(
+        g is None
+        or (
+            isinstance(g, list)
+            and len(g) == 2
+            and all(type(y) is int for y in g)
+            and 1995 <= g[0] <= g[1]
+        ),
+        "generation years",
+    )
     return c
+
+
+def open_years(c):
+    g = c["generation_years"]
+    _io.GENERATION = frozenset(range(g[0], g[1] + 1)) if g else frozenset()
 
 
 def models(c):
@@ -194,7 +213,11 @@ def schedule(c):
         "UTC boundaries",
     )
     for y in range(start.year, (stop - timedelta(seconds=1)).year + 1):
-        require(y in TRAIN + VAL and start >= datetime(2006, 2, 1), "reserved range")
+        require(
+            (y in TRAIN + VAL and start >= datetime(2006, 2, 1))
+            or y in _io.GENERATION,
+            "reserved range",
+        )
     if c["mode"] == "acquisition_matched":
         return [
             r for r in catalog(c["corpus"], TRAIN + VAL) if start <= r["time"] < stop
@@ -235,7 +258,7 @@ def read(path):
     return flux, meta
 
 
-def chunks(c, rows, models_, smoke=False):
+def layout(c, rows, smoke=False):
 
     root = Path(c["output"]).resolve()
     require(
@@ -249,14 +272,24 @@ def chunks(c, rows, models_, smoke=False):
         == len({r["case"] for r in rows}),
         "empty or duplicate",
     )
-    policy = {k: v for k, v in c.items() if k not in ["omni", "corpus", "output"]}
+    policy = {
+        k: v
+        for k, v in c.items()
+        if k not in ["omni", "corpus", "output", "workers"]
+    }
     policy["generator"] = [sha(__file__), sha(ROOT / "io.py")]
     policy["smoke"] = smoke
     run = digest([policy, [(r["case"], r["time"], r.get("sha")) for r in rows]])
     folder = root / c["mode"] / run
     folder.mkdir(parents=True, exist_ok=True)
-    with locked(folder / ".lock"):
-        for j in range(0, len(rows), c["chunk"]):
+    return policy, run, folder
+
+
+def write_chunks(c, rows, models_, policy, run, folder, offsets=None, guard=True):
+
+    folder = Path(folder)
+    with locked(folder / ".lock") if guard else nullcontext():
+        for j in (range(0, len(rows), c["chunk"]) if offsets is None else offsets):
             batch = rows[j : j + c["chunk"]]
             path = folder / f"{j:08d}.npz"
             side = path.with_suffix(".sha256")
@@ -337,6 +370,68 @@ def chunks(c, rows, models_, smoke=False):
                 if not r["valid"]:
                     print(r["utc"], r["error"])
                 yield f, r
+
+
+def chunks(c, rows, models_, smoke=False):
+    policy, run, folder = layout(c, rows, smoke)
+    yield from write_chunks(c, rows, models_, policy, run, folder)
+
+
+def _shard(c, est, rows, policy, run, folder, offsets, failed, index):
+    open_years(c)
+    if est is None:
+        est = models(c)
+    bad = 0
+    for _, r in write_chunks(c, rows, est, policy, run, folder, offsets, False):
+        bad += not r["valid"]
+    failed[index] = bad
+
+
+def parallel(c, rows, est, workers):
+    policy, run, folder = layout(c, rows)
+    offsets = list(range(0, len(rows), c["chunk"]))
+    n = min(workers, len(offsets))
+    bounds = [(i * len(offsets)) // n for i in range(n + 1)]
+    shards = [offsets[bounds[i] : bounds[i + 1]] for i in range(n)]
+    fork = "fork" in mp.get_all_start_methods()
+    ctx = mp.get_context("fork") if fork else mp.get_context("spawn")
+    failed = ctx.Array("i", n, lock=False)
+    with locked(folder / ".lock"):
+        procs = [
+            ctx.Process(
+                target=_shard,
+                args=(
+                    c,
+                    est if fork else None,
+                    rows,
+                    policy,
+                    run,
+                    str(folder),
+                    shard,
+                    failed,
+                    i,
+                ),
+                daemon=True,
+            )
+            for i, shard in enumerate(shards)
+        ]
+        for proc in procs:
+            proc.start()
+        pending = list(procs)
+        while pending:
+            for proc in list(pending):
+                if proc.is_alive():
+                    continue
+                pending.remove(proc)
+                if proc.exitcode != 0:
+                    for other in pending:
+                        other.terminate()
+                    for other in pending:
+                        other.join()
+                    raise ValueError(f"worker failed with exit code {proc.exitcode}")
+            time.sleep(0.2)
+    print(f"workers {n} over {len(offsets)} chunks", flush=True)
+    return sum(failed)
 
 
 def verify_direct(c, r, field, info):
@@ -447,11 +542,13 @@ def smoke(c, est):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--config", required=True)
+    p.add_argument("--workers", type=int)
     g = p.add_mutually_exclusive_group(required=True)
     for name in ["self-test", "preflight", "smoke", "run"]:
         g.add_argument("--" + name, action="store_true")
     arg = p.parse_args()
     c = config(arg.config)
+    open_years(c)
     if arg.self_test:
         import unittest
 
@@ -488,7 +585,12 @@ def main():
             c["components"],
         )
         return
-    failed = sum(not info["valid"] for _, info in chunks(c, rows, est))
+    workers = c["workers"] if arg.workers is None else arg.workers
+    require(type(workers) is int and workers >= 1, "workers")
+    if workers > 1:
+        failed = parallel(c, rows, est, workers)
+    else:
+        failed = sum(not info["valid"] for _, info in chunks(c, rows, est))
     print("invalid", failed)
     require(not failed, "review failed timestamps before use or retry")
 

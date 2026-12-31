@@ -1,0 +1,14 @@
+# 1996-2016 continuous 5-minute OVATION background (V3 generator), parallel run.
+# Set the same environment variables as in ovation.yaml.
+omni: ${AURORA_OMNI}
+corpus: ${AURORA_CORPUS}
+output: ${AURORA_OVATION}
+mode: continuous
+driver: instantaneous
+components: [diff, mono]
+start: '1996-01-01T00:00:00Z'
+stop: '2017-01-01T00:00:00Z'
+minutes: 5
+chunk: 256
+workers: 42
+generation_years: [1996, 2016]
